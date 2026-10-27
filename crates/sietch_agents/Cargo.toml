@@ -1,0 +1,24 @@
+[package]
+name = "sietch_agents"
+description = "Agents of the sietch: the free agent answering queries"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+futures = { workspace = true }
+sietch_common = { workspace = true }
+sietch_history = { workspace = true }
+sietch_model = { workspace = true }
+sietch_observability = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+my-workspace-hack.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[lints]
+workspace = true

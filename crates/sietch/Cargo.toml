@@ -1,0 +1,35 @@
+[package]
+name = "sietch"
+description = "The sietch daemon: the body where Liet, Duncan and Thufir live"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow = { workspace = true }
+axum = { workspace = true }
+axum-extra = { workspace = true }
+futures = { workspace = true }
+secrecy = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sietch_agents = { workspace = true }
+sietch_auth = { workspace = true }
+sietch_common = { workspace = true }
+sietch_history = { workspace = true }
+sietch_model = { workspace = true }
+sietch_observability = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "macros", "net", "rt-multi-thread", "signal", "sync"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+my-workspace-hack.workspace = true
+
+[dev-dependencies]
+http-body-util = { workspace = true }
+tower = { workspace = true }
+
+[lints]
+workspace = true

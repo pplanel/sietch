@@ -1,0 +1,16 @@
+[package]
+name = "sietch_auth"
+description = "Authentication of the sietch API: who may call it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+secrecy = { workspace = true }
+thiserror = { workspace = true }
+my-workspace-hack.workspace = true
+
+[lints]
+workspace = true
