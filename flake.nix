@@ -103,6 +103,15 @@
         #    version-normalized source so release bumps don't bust the cache.
         cargoArtifacts = craneLib.buildDepsOnly (commonArgs // {src = depsSrc;});
 
+        # clippy and fmt run on the nightly toolchain (rustfmt.toml uses
+        # nightly-only options). A Rust artifact is fingerprinted by its compiler
+        # version, so the stable `cargoArtifacts` above is useless to the nightly
+        # clippy step: it would recompile every dependency on every run, not just
+        # after a release. `cargo clippy` lints only the workspace crates and
+        # compiles dependencies with plain rustc (RUSTC_WORKSPACE_WRAPPER), so a
+        # plain nightly deps build is exactly what clippy can reuse.
+        cargoArtifactsNightly = craneLibNightly.buildDepsOnly (commonArgs // {src = depsSrc;});
+
         # Shared args for individual workspace crates
         individualCrateArgs =
           commonArgs
@@ -149,7 +158,7 @@
 
           workspace-clippy = craneLibNightly.cargoClippy (commonArgs
             // {
-              inherit cargoArtifacts;
+              cargoArtifacts = cargoArtifactsNightly;
               cargoClippyExtraArgs = "--all-targets -- --deny warnings";
             });
 
