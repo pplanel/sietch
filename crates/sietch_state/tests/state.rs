@@ -179,3 +179,52 @@ async fn the_state_is_kept_in_duckdb_across_connections() -> anyhow::Result<()> 
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn no_version_given_before_a_restart_is_given_again() -> anyhow::Result<()> {
+    let kept = Arc::new(InMemoryDurable::default());
+    let state = State::start_kept(kept.clone()).await?;
+    state
+        .put(&key("queue/a")?, &session("kept"), Expected::Absent)
+        .await?;
+    state
+        .put(&key("queue/b")?, &session("gone"), Expected::Absent)
+        .await?;
+    // The highest version given so far belongs to a key no longer kept.
+    let last = state.delete(&key("queue/b")?, Expected::Any).await?;
+    drop(state);
+
+    let restarted = State::start_kept(kept).await?;
+    let next = restarted
+        .put(&key("queue/c")?, &session("new"), Expected::Absent)
+        .await?;
+
+    assert!(next > last, "a version is never reused");
+    Ok(())
+}
+
+#[tokio::test]
+async fn no_version_given_before_a_restart_is_given_again_in_duckdb() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let backend = DuckDb::new(dir.path().join("state.duckdb"));
+    let last = {
+        let durable = DuckDbDurable::open(backend.connect().await?).await?;
+        let state = State::start_kept(Arc::new(durable)).await?;
+        state
+            .put(&key("queue/a")?, &session("kept"), Expected::Absent)
+            .await?;
+        state
+            .put(&key("queue/b")?, &session("gone"), Expected::Absent)
+            .await?;
+        state.delete(&key("queue/b")?, Expected::Any).await?
+    };
+
+    let durable = DuckDbDurable::open(backend.connect().await?).await?;
+    let restarted = State::start_kept(Arc::new(durable)).await?;
+    let next = restarted
+        .put(&key("queue/c")?, &session("new"), Expected::Absent)
+        .await?;
+
+    assert!(next > last, "a version is never reused");
+    Ok(())
+}

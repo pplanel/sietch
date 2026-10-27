@@ -48,9 +48,6 @@ pub trait Hook: Send + Sync + fmt::Debug {
     }
 }
 
-/// How much of a tool call's input an approval shows Pedro.
-const SHOWN_INPUT: usize = 500;
-
 /// The guardrails as a hook: each base tool call is judged before it runs.
 ///
 /// The judgement is on where the call really lands. The agent runs this hook ahead of every
@@ -75,19 +72,8 @@ impl GuardrailsHook {
                 "needs Pedro's approval, which cannot be asked here: {reason}"
             ));
         };
-        let mut input = call.input.clone();
-        if input.len() > SHOWN_INPUT {
-            let mut cut = SHOWN_INPUT;
-            while !input.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            input.truncate(cut);
-            input.push('…');
-        }
-        match approvals
-            .ask(agent, format!("{} {input}", call.name), reason)
-            .await
-        {
+        let what = self.tools.describe(call).await;
+        match approvals.ask(agent, what, reason).await {
             Ok(Answer::Approved) => Verdict::Proceed,
             Ok(Answer::Refused(why)) => Verdict::Refuse(format!("Pedro refused: {why}")),
             Ok(Answer::TimedOut) => {

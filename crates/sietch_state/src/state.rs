@@ -11,7 +11,7 @@ use crate::{Durable, DurableError, Key};
 const PENDING_WRITES: usize = 64;
 
 /// The version of a value: every write gets one higher than any before it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Version(pub(crate) u64);
 
 /// What a write expects to find at its key; anything else is a conflict.
@@ -104,8 +104,12 @@ impl State {
     /// # Panics
     /// Outside a Tokio runtime, as `tokio::spawn` does.
     pub async fn start_kept(durable: Arc<dyn Durable>) -> Result<Self, DurableError> {
-        let mut snapshot = Snapshot::default();
-        for stored in durable.load().await? {
+        let loaded = durable.load().await?;
+        let mut snapshot = Snapshot {
+            last: loaded.last.0,
+            ..Snapshot::default()
+        };
+        for stored in loaded.stored {
             snapshot.last = snapshot.last.max(stored.version.0);
             snapshot.entries.insert(
                 stored.key,
@@ -129,6 +133,11 @@ impl State {
     #[must_use]
     pub fn snapshot(&self) -> Arc<Snapshot> {
         Arc::clone(&self.snapshots.borrow())
+    }
+
+    /// Count the current snapshot as seen, so [`Self::changed`] waits for the next one.
+    pub fn mark_seen(&mut self) {
+        self.snapshots.mark_unchanged();
     }
 
     /// Wait until the state changes after the last snapshot this handle saw.
