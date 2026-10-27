@@ -5,7 +5,7 @@ O runtime próprio em que Liet, Duncan e Thufir vivem, sem depender do Claude Co
 ## Agentes
 
 **Agente**:
-Liet, Duncan ou Thufir. Cada um é único: existe num só lugar por vez e nunca é duplicado.
+Liet, Duncan ou Thufir. Cada um é único, nunca é duplicado e não fica preso a nenhuma máquina.
 _Evitar_: instância, persona, cópia
 
 **Agente livre**:
@@ -55,20 +55,27 @@ _Evitar_: conversa (é o registro, não a unidade de trabalho)
 O que uma sessão existe para cumprir. O agente propõe que foi cumprido; quem abriu a sessão confirma.
 
 **Perfil**:
-O conjunto de capacidades declarado ao abrir uma sessão.
+A definição de agente, guardada no catálogo, que quem abre uma sessão declara; ela diz que capacidades a sessão tem.
 
 **Capacidade**:
 Uma ferramenta, skill ou subagente que um agente pode usar.
 
 **Catálogo**:
-O índice único das capacidades. O perfil filtra o que aparece nele.
+O índice único das capacidades e dos perfis. O Pedro o gerencia; um agente só propõe.
 
 **Evento**:
 Algo que acorda o agente livre: tempo, mensagem de outro agente, fim de sessão ou algo externo. Os tipos crescem com o tempo.
 
 **Histórico**:
-O registro de todas as sessões de todos os agentes, separado da identidade.
+O registro de todas as sessões de todos os agentes, separado da identidade e do estado do runtime.
 _Evitar_: memória, log
+
+**Estado do runtime**:
+O que o principal precisa para continuar de onde parou: sessões em curso, aprovações pendentes, eventos agendados e o mandato.
+
+**Mandato**:
+O número do período em que um daemon é principal. Uma escrita com mandato velho é recusada.
+_Evitar_: epoch, termo
 
 ## Limites
 
@@ -89,10 +96,19 @@ O runtime que hospeda os agentes.
 _Evitar_: harness (é o conceito geral), rig (é só a biblioteca), in_a_diet (nome provisório), casa (o nome afetivo)
 
 **Daemon**:
-Um processo do corpo com ciclo de vida próprio. Pode hospedar vários agentes ou um só.
+Um processo do corpo com ciclo de vida próprio. Pode hospedar vários agentes ou um só. Todo daemon pode ser principal; só muda o papel.
+
+**Papel**:
+A função que um daemon cumpre num dado momento: principal ou proxy.
+_Evitar_: role, modo
+
+**Principal**:
+O daemon que, num dado momento, roda o runtime dos agentes: agentes livres, sessões e todo o resto. Há só um por vez.
+_Evitar_: master, líder
 
 **Proxy**:
-Um daemon numa máquina em que o agente não está, usado para dar acesso a essa máquina.
+O papel de um daemon que não é o principal: dá acesso ao sistema local da sua máquina (comandos, arquivos, processos e terminais) e fica pronto para assumir como principal.
 
 **Migração**:
-A ida de um agente de um daemon para outro, sem que ele seja duplicado.
+Quando um daemon cai, outro assume o runtime e todos os processos principais passam para ele. É resiliência e continuidade, não um jeito de mudar de máquina para trabalhar.
+_Evitar_: mudança, transferência

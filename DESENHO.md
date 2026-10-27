@@ -2,7 +2,7 @@
 
 Estado em 27/10/2026, saído do grill. Vocabulário em [GLOSSARY.md](GLOSSARY.md); decisões difíceis de reverter em [docs/adr/](docs/adr/).
 
-Convenção: **[D]** = decidido pelo Pedro no grill. **[P]** = proposta da Liet para fechar uma lacuna do desenho, **a confirmar**. A primeira fatia de desenvolvimento só se decide depois que este desenho estiver aprovado.
+Convenção: **[D]** = decidido pelo Pedro no grill. **[P]** = proposta da Liet, **a confirmar**. A primeira fatia de desenvolvimento só se decide depois que este desenho estiver aprovado.
 
 ## 1. Visão geral
 
@@ -13,10 +13,10 @@ flowchart LR
     NV[nvim / outros]
   end
 
-  subgraph DA["Daemon (onde a Liet está)"]
+  subgraph PR["Daemon principal (qualquer máquina)"]
     API[API: HTTP clientes / gRPC daemons]
     AUTH[Autenticação: trait]
-    AG[Agentes: livre + sessões]
+    AG[Agentes: livres + sessões]
     CTX[Contexto]
     ID[Identidade]
     GR[Guardrails: módulo + réplica]
@@ -27,84 +27,85 @@ flowchart LR
     MW[Middleware: ganchos]
     OBS[Observabilidade: ledger]
     MOD[Modelo: trait]
-    HIS[Histórico: trait de escrita]
+    HIS[Histórico: leitura e escrita]
+    ROLE[Papel: lease + mandato]
   end
 
-  subgraph DB["Daemon proxy (outra máquina)"]
-    PX[Execução local de ferramentas]
+  subgraph PX["Daemons proxy (cada máquina)"]
+    LOC[Sistema local: comandos, arquivos, processos, terminais]
+    STBY[Espera quente]
   end
 
   GS[(Serviço de guardrails único)]
+  CAT[(Serviço de catálogo: capacidades e perfis agent.md)]
   IS[(Storage de identidade, encriptado)]
-  SS[(SecretStorage: 1Password, KMS…)]
-  HS[(Destinos do histórico: log local, Postgres ghola, JSONL, ghola2)]
-  CAT[(MCP do catálogo: tools, skills, subagentes)]
+  RS[(Storage de estado do runtime)]
+  HS[(Storage de histórico: log local, ghola, ghola2…)]
+  SS[(SecretStorage)]
   LLM[(Anthropic)]
   NOT[(Notificação: trait)]
 
   CLI & NV -->|HTTP| API
   API --> AUTH --> AG
-  AG --> CTX
-  CTX --> ID & CAP & MOD
+  AG --> CTX --> MOD --> LLM
+  CTX --> ID & CAP
   ID --> IS
   ID --> SS
   AG --> FER --> GR
   GR <-->|sincroniza| GS
   GR --> APR --> NOT
-  FER --> CAT
-  FER -->|gRPC| PX
+  FER & CAP --> CAT
+  FER -->|gRPC| LOC
   EV --> AG
-  AG --> HIS --> HS
-  MOD --> LLM
+  HIS <--> HS
+  ROLE <--> RS
+  AG -->|estado| RS
+  STBY -->|lê continuamente| RS
   MW -.-> AG & FER
   OBS -.-> MOD & FER
-  API <-->|gRPC: migração, mensagens| DB
 ```
 
 ## 2. Processos e lugares
 
 | Peça | O que é | Fonte |
 |---|---|---|
-| Daemon | Processo de vida longa, consultável a qualquer momento. Abre sessões sob demanda. Hospeda vários agentes ou um só (`corpo --as liet`). | [D] 10, 12 |
-| Agente | Único, nunca duplicado; está num daemon por vez. | [D] 28, ADR 0001 |
-| Proxy | Daemon numa máquina onde o agente não está; dá acesso àquela máquina. | [D] 28 |
-| Serviço de guardrails | Único. Cada daemon tem uma réplica local. | [D] 15, 19, 36; ADR 0004 |
-| Storage de identidade | Separado do histórico; encriptado pela chave do agente. | [D] 13, 16; ADR 0002 |
-| Destinos do histórico | Atrás de um trait; o padrão do daemon é o log local de escrita. | [D] 25 |
-| Evolução do self | Processo separado das sessões (dreaming fora de escopo). | [D] 34, 39 |
+| Daemon | Processo de vida longa, consultável a qualquer momento. Todo daemon pode ser principal; muda só o papel. | [D] 10, 56 |
+| Principal | Um por vez. Roda tudo: agentes livres, sessões, loop, tools, guardrails, eventos, fila. | [D] 54 |
+| Proxy | Dá acesso ao sistema local da sua máquina (comandos, arquivos, processos e terminais) e fica em espera quente. | [D] 50, 54, 58, 59 |
+| Agente | Único, nunca duplicado, não preso a máquina. | [D] 28, 51; ADR 0001 |
+| Serviço de guardrails | Único; cada daemon guarda uma réplica. | [D] 15, 36; ADR 0004 |
+| Serviço de catálogo | Único e à parte. Guarda capacidades e perfis (`agent.md`). O Pedro gerencia; um agente propõe por aprovação. | [D] 61, 63, 64 |
+| Storage de identidade | Encriptado pela chave do agente. | [D] 13, 16; ADR 0002 |
+| Storage de histórico | Leitura e escrita por traits com adaptadores; o padrão é o log local. | [D] 25, 53 |
+| Storage de estado do runtime | Sessões em curso, fila de aprovações, eventos agendados, lease e mandato. | [D] 59, 62 |
+| Evolução do self | Processo separado das sessões (o dreaming fica fora de escopo). | [D] 34, 39 |
 
 ## 3. Módulos do daemon
 
 | Módulo | Responsabilidade | Fronteira (trait) | Fonte |
 |---|---|---|---|
 | API | HTTP para clientes; gRPC entre daemons. | — | [D] 21, 24 |
-| Autenticação | Quem pode chamar a API. | `Auth` (mTLS, token, airshell…) | [D] 29 |
-| Agentes | Agente livre e sessões; quem abre e quem encerra. | — | [D] 14, 26, 30, 32 |
-| Contexto | Monta o contexto de cada chamada: prefixo estável, núcleo da identidade, diário sob demanda, situação. | — | [D] 18, 40 |
-| Identidade | Leitura do núcleo; busca no diário; escrita única e serializada, versionada e transacional; gate de evidência no diário. | `IdentityStore`, `SecretStorage` | [D] 13, 17, 34, 48; ADR 0005 |
-| Guardrails | Decide cada ação contra a base única + regras do projeto; mantém a réplica. | cliente do serviço | [D] 5, 33, 36, 37 |
-| Aprovações | Fila na API; a ação espera e a sessão pode seguir. | `Notifier` | [D] 41 |
-| Ferramentas e MCP | Tools base + meta-tools `search_tools` / `call_tool`; execução local ou no proxy. | cliente MCP | [D] 35, 38; ADR 0003 |
-| Capacidades por objetivo | Perfil declarado ao abrir; filtra o catálogo; pedido extra vai aos guardrails. | — | [D] 31, 45 |
-| Eventos | Fontes que acordam o agente livre. | `EventSource` (tempo, mensagem entre agentes, fim de sessão, externo) | [D] 22 |
-| Middleware | Ganchos antes e depois de turno e de tool, para os módulos se estenderem. | `Hook` | [D] 48 |
+| Autenticação | Quem pode chamar a API. | `Auth` | [D] 29 |
+| Papel | Lease no storage de estado; mandato (fencing) em toda escrita; promoção de proxy a principal. | — | [D] 55, 56, 60 |
+| Agentes | Agentes livres e sessões; quem abre e quem encerra. | — | [D] 14, 26, 30, 32 |
+| Contexto | Monta cada chamada: prefixo estável, núcleo, diário sob demanda. | — | [D] 18, 40 |
+| Identidade | Núcleo; busca no diário; escritor único e serializado, versionado e transacional; gate de evidência. | `IdentityStore`, `SecretStorage` | [D] 13, 17, 34, 48; ADR 0005 |
+| Guardrails | Decide cada ação contra a base única + as regras do projeto da sessão; mantém a réplica. | cliente do serviço | [D] 33, 36, 37, 51 |
+| Aprovações | Fila no storage de estado; a ação espera, a sessão pode seguir. | `Notifier` | [D] 41 |
+| Ferramentas e MCP | Tools base + meta-tools `search_tools` / `call_tool`; execução no principal ou no proxy da máquina-alvo. | cliente MCP, gRPC ao proxy | [D] 38, 54; ADR 0003 |
+| Capacidades por objetivo | Perfil (`agent.md` do catálogo) declarado ao abrir; pedido extra vai aos guardrails. | cliente do catálogo | [D] 31, 45, 64 |
+| Eventos | Fontes que acordam o agente livre. | `EventSource` | [D] 22 |
+| Middleware | Ganchos antes e depois de turno e de tool. | `Hook` | [D] 48 |
 | Observabilidade | Tokens, cache, raciocínio resumido, ledger de custo. | — | [D] 20, 48 |
-| Modelo | Chamada ao provedor; só Anthropic na v1. | `ModelProvider` | [D] 42 |
-| Histórico | Grava sessões e consultas. | `HistoryWriter` (log local padrão; Postgres ghola; JSONL Claude Code; API ghola2) | [D] 25 |
+| Modelo | Só Anthropic na v1. | `ModelProvider` | [D] 42 |
+| Histórico | Escrita e leitura; a leitura vira uma capacidade de busca, e o contexto recebe só o que foi achado. | `HistoryWriter`, `HistoryReader` | [D] 25, 53 |
 | Subagentes | Trabalhadores sem identidade; o agente independente é um sem pai. | — | [D] 43 |
 
 ## 4. Camadas do contexto
 
-Do mais estável ao mais volátil, na ordem do prefixo de cache da Anthropic (tools → system → mensagens):
+Fixo [D] 38: a lista de tools (base + meta-tools) vem primeiro e nunca muda por perfil. O núcleo da identidade fica no prefixo [D] 18. Diário e histórico entram só como resultado de busca [D] 18, 53.
 
-1. **Tools fixas**: base + meta-tools do catálogo. Nunca mudam por perfil. [D] 38
-2. **Núcleo da identidade** (system). [D] 18
-3. **Combinações e guardrails em texto**: o que o agente precisa saber das regras que valem para ele. A imposição continua no código. [P]
-4. **Perfil e objetivo** da sessão. [P]
-5. **Conversa** da sessão (no agente livre, só a consulta ou o evento atual). [D] 40
-6. **Situação** (data, hora, lugar, tempo desde a última mensagem) no fim. [P, herdado como ideia do `situation.rs`]
-
-Diário e histórico entram só como resultado de busca, no fim. [D] 18
+**A ordem do resto fica para depois de medir** com a Observabilidade [D] 52. A candidata a medir: tools fixas → núcleo → combinações/guardrails em texto → perfil e objetivo → conversa → situação.
 
 ## 5. Fluxos
 
@@ -113,7 +114,7 @@ Diário e histórico entram só como resultado de busca, no fim. [D] 18
 ```mermaid
 sequenceDiagram
   participant P as Pedro (cliente)
-  participant API
+  participant API as Principal: API
   participant AG as Agente livre
   participant CTX as Contexto
   participant M as Modelo
@@ -123,8 +124,8 @@ sequenceDiagram
   P->>API: HTTP consulta (agente=liet)
   API->>API: Auth
   API->>AG: consulta
-  AG->>CTX: montar contexto novo
-  CTX-->>AG: tools fixas + núcleo + consulta + situação
+  AG->>CTX: contexto novo
+  CTX-->>AG: tools fixas + núcleo + consulta
   loop turnos
     AG->>M: chamada
     M-->>AG: resposta ou tool call
@@ -133,24 +134,22 @@ sequenceDiagram
     G-->>F: sim / não / perguntar
     F-->>AG: resultado
   end
-  AG->>H: grava consulta e resposta
+  AG->>H: grava
   AG-->>P: resposta (stream)
 ```
 
 ### 5.2 Sessão com objetivo
 
-1. Quem abre (Pedro, agente livre ou evento) envia o agente, o objetivo e o perfil. [D] 26, 31
-2. Capacidades filtra o catálogo pelo perfil. [D] 45
-3. Turnos como em 5.1; capacidade fora do perfil vira pedido aos guardrails e, se preciso, aprovação. [D] 31
+1. Quem abre (Pedro, agente livre ou evento) envia o agente, o objetivo, o perfil (`agent.md` do catálogo) e o projeto. [D] 26, 31, 64
+2. A sessão roda no principal e é gravada no storage de estado. [D] 54, 59
+3. Turnos como em 5.1. Uma capacidade fora do perfil vira pedido aos guardrails e, se preciso, aprovação. [D] 31
 4. O agente propõe "objetivo cumprido"; quem abriu confirma. Numa sessão aberta por evento, quem confirma é o agente livre, que pode escalar para o Pedro. [D] 26, 30
-5. O fim da sessão dispara o evento "fim de sessão". [D] 22, 26
-6. Uma sessão chegando perto do limite de contexto: **em aberto**. [D] 44
+5. O fim dispara o evento "fim de sessão". [D] 22
+6. O limite de contexto de uma sessão longa está **em aberto**. [D] 44
 
 ### 5.3 Evento
 
-`EventSource` → Eventos → agente livre do agente-alvo → contexto novo (5.1) → responde, escreve no diário ou abre uma sessão (5.2). [D] 22, 40
-
-Mensagem de outro agente: se o destino está em outro daemon, vai por gRPC. [P]
+`EventSource` → Eventos (no principal) → agente livre do agente-alvo → contexto novo → responde, escreve no diário ou abre uma sessão. Os eventos agendados vivem no storage de estado. [D] 22, 40, 59
 
 ### 5.4 Ação com aprovação
 
@@ -158,7 +157,7 @@ Mensagem de outro agente: se o destino está em outro daemon, vai por gRPC. [P]
 sequenceDiagram
   participant F as Ferramentas
   participant G as Guardrails
-  participant Q as Fila de aprovações
+  participant Q as Fila (storage de estado)
   participant N as Notificação
   participant P as Pedro
   F->>G: ação
@@ -170,7 +169,7 @@ sequenceDiagram
   Q-->>F: decisão
 ```
 
-A mesma fila recebe as regras de projeto propostas e os pedidos de capacidade fora do perfil. [D] 37, 41
+A mesma fila recebe regras de projeto, pedidos de capacidade fora do perfil e propostas de capacidade nova para o catálogo. [D] 37, 41, 63
 
 ### 5.5 Escrita na identidade
 
@@ -183,44 +182,57 @@ sequenceDiagram
   A->>I: escrever (fora do contexto)
   I->>I: gate de evidência (diário)
   I->>B: grava como próxima versão
-  I->>S: aplica por transação
+  I->>S: aplica por transação (com mandato)
   alt falhou
     S-->>I: erro
     I->>I: rollback; próxima versão mantida; erro operacional
   end
 ```
 
-Um só escritor por agente, que serializa as sessões concorrentes. [D] 32, 34
+Um só escritor por agente, que serializa as sessões concorrentes. O storage recusa escrita com mandato velho. [D] 32, 34, 60
 
-### 5.6 Ferramenta em outra máquina
+### 5.6 Ferramenta noutra máquina
 
-Agente no daemon A → Ferramentas → guardrails → gRPC → proxy B → executa → resultado. [D] 28
+`cargo test` num projeto do caladan: a sessão roda no principal, e os guardrails são checados ali, contra a base + as regras do projeto da sessão → gRPC → proxy do caladan → executa → resultado. [D] 51, 54
 
-Onde se checa: o guardrails é único [D] 33, mas falta decidir se a checagem é feita em A, em B ou nos dois. [P: em A, com as regras do projeto de destino]
+### 5.7 Failover (migração)
 
-### 5.7 Migração
+```mermaid
+sequenceDiagram
+  participant P1 as Principal (mandato n)
+  participant RS as Storage de estado
+  participant X as Proxy (espera quente)
+  loop saudável
+    P1->>RS: renova lease, grava estado (mandato n)
+    X->>RS: lê estado
+  end
+  Note over P1: cai ou trava
+  X->>RS: lease expirou → toma lease (mandato n+1)
+  X->>X: papel = principal; carrega agentes livres, sessões, fila, eventos
+  X->>X: turno que estava em curso recomeça a partir do histórico
+  P1-->>RS: escrita atrasada (mandato n) → recusada
+  Note over P1: ao voltar, vira proxy
+```
 
-O agente vai do daemon A para o B pelo gRPC, sem nunca existir nos dois [D] 28. O protocolo está **em aberto**. [P: A para de aceitar entrada, espera os turnos em curso, transfere o estado das sessões abertas e confirma; só então B passa a atender]
+Ações com efeito do turno interrompido não se repetem sem checagem. [D] 55, 57, 59, 60
 
 ### 5.8 Guardrails mudando
 
-O Pedro edita a base → serviço único → réplicas sincronizam. Uma edição local entra na réplica e vale só para o projeto a que se refere. [D] 19, 36
+O Pedro edita a base → serviço único → réplicas sincronizam. Uma edição local é mergeada à réplica e vale só para o projeto a que se refere, sempre com a aprovação do Pedro. [D] 19, 36, 37
 
 ## 6. Em aberto
 
 | Item | Fonte |
 |---|---|
-| Limite de contexto de uma sessão longa | [D] 44 em aberto |
-| Protocolo de migração e o que acontece com as sessões abertas | 5.7 |
-| Onde se checam os guardrails numa ferramenta em proxy | 5.6 |
-| Camadas 3, 4 e 6 do contexto | §4 [P] |
-| Leitura do histórico (o agente livre lê "todas as sessões"): por qual caminho? Hoje é o MCP do ghola | [P: uma capacidade de busca no catálogo] |
-| Onde roda o MCP do catálogo (dentro do daemon ou à parte) | — |
-| Formato do perfil | — |
-| Adaptadores concretos: autenticação, notificação, histórico além do log local, `SecretStorage` | [D] traits; adaptadores a escolher |
+| Limite de contexto de uma sessão longa | [D] 44 |
+| Ordem das camadas do contexto (depois de medir) | [D] 52 |
+| O perfil (`agent.md`) e a definição de subagente são o mesmo artefato? | Q64 |
+| Como o principal sabe que uma ação com efeito já rodou, num turno interrompido | 5.7 |
+| Ordem de prioridade entre os proxies para tomar o lease | 5.7 |
+| Adaptadores concretos: autenticação, notificação, storages, `SecretStorage` | traits decididos |
 | Evolução do self e dreaming | fora de escopo |
 | Primeira fatia de desenvolvimento | depois de aprovar este desenho |
 
 ## 7. Inspiração do Harness²
 
-Só inspiração, sem implementar nada [D] 48: o **middleware** (ganchos no ciclo de vida), o **ledger de custo** (na Observabilidade) e o **gate de evidência** (o diário só grava com evidência).
+Só inspiração [D] 48: o **middleware**, o **ledger de custo** e o **gate de evidência**.
