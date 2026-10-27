@@ -109,4 +109,8 @@ fn an_empty_base_leaves_everything_to_pedro() {
 fn an_invalid_base_is_an_error() {
     assert!(Guardrails::from_json(r#"{"rules": [{"effect": "maybe"}]}"#).is_err());
     assert!(Guardrails::from_json(r#"{"rules": [{"effect": "allow", "typo": 1}]}"#).is_err());
+    assert!(
+        Guardrails::from_json(r#"{"rules": [{"effect": "deny", "actions": ["reads"]}]}"#).is_err(),
+        "a misspelled kind must not silently match nothing"
+    );
 }

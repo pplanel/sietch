@@ -3,12 +3,21 @@
 use std::{path::Path, sync::Arc};
 
 use serde_json::json;
-use sietch_guardrails::Action;
+use sietch_guardrails::{Decision, Guardrails};
 use sietch_model::ToolCall;
-use sietch_tools::{LocalMachine, Tools};
+use sietch_tools::{InMemorySystem, LocalMachine, Tools};
 
 fn tools() -> Tools {
-    Tools::new(Arc::new(LocalMachine))
+    Tools::new(Arc::new(LocalMachine), Guardrails::default())
+}
+
+/// The tools on the local machine, judged by a base that allows everything under `root`.
+fn tools_allowing(root: &Path) -> anyhow::Result<Tools> {
+    let base = json!({"rules": [{"effect": "allow", "under": root}]}).to_string();
+    Ok(Tools::new(
+        Arc::new(LocalMachine),
+        Guardrails::from_json(&base)?,
+    ))
 }
 
 fn call(name: &str, input: &serde_json::Value) -> ToolCall {
@@ -120,7 +129,10 @@ async fn lists_and_searches_skipping_hidden_and_build_directories() -> anyhow::R
         .await;
     assert_eq!(
         found.content,
-        format!("{}:1:fn needle() {{}}", at(dir.path(), "src/lib.rs"))
+        format!(
+            "{}:1:fn needle() {{}}",
+            at(&dir.path().canonicalize()?, "src/lib.rs")
+        )
     );
     Ok(())
 }
@@ -151,8 +163,9 @@ async fn runs_a_shell_command_and_reports_how_it_ended() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-async fn bad_input_unknown_tools_and_relative_paths_are_errors_that_never_run() {
-    let tools = tools();
+async fn bad_input_unknown_tools_and_relative_paths_are_errors_that_never_run() -> anyhow::Result<()>
+{
+    let tools = tools_allowing(Path::new("/"))?;
     for bad in [
         call("read", &json!({"file": "/x"})),
         call("teleport", &json!({})),
@@ -165,27 +178,76 @@ async fn bad_input_unknown_tools_and_relative_paths_are_errors_that_never_run() 
     ] {
         let result = tools.run(&bad).await;
         assert!(result.is_error, "{bad:?}");
-        assert!(Tools::action(&bad).is_err(), "{bad:?}");
+        assert!(
+            matches!(tools.judge(&bad).await, Decision::Deny(_)),
+            "{bad:?}"
+        );
     }
+    Ok(())
 }
 
-#[test]
-fn each_call_maps_to_the_action_the_guardrails_judge() -> anyhow::Result<()> {
-    assert_eq!(
-        Tools::action(&call(
-            "edit",
-            &json!({"path": "/w/a", "old_text": "a", "new_text": "b"})
-        ))?,
-        Action::Write {
-            path: "/w/a".into()
-        }
+#[tokio::test]
+async fn a_symlink_out_of_the_allowed_root_is_judged_where_it_lands() -> anyhow::Result<()> {
+    let allowed = tempfile::tempdir()?;
+    let outside = tempfile::tempdir()?;
+    std::fs::write(outside.path().join("secret"), "s")?;
+    std::os::unix::fs::symlink(outside.path(), allowed.path().join("link"))?;
+    let tools = tools_allowing(&allowed.path().canonicalize()?)?;
+
+    let through_link = call("read", &json!({"path": allowed.path().join("link/secret")}));
+    assert!(matches!(tools.judge(&through_link).await, Decision::Ask(_)));
+
+    let climbing = call(
+        "read",
+        &json!({"path": allowed.path().join("link/../../etc/hosts")}),
     );
+    assert!(matches!(tools.judge(&climbing).await, Decision::Ask(_)));
+
+    let inside = allowed.path().join("notes.md");
+    std::fs::write(&inside, "n")?;
     assert_eq!(
-        Tools::action(&call("shell", &json!({"command": "ls", "cwd": "/w"})))?,
-        Action::Run {
-            command: "ls".into(),
-            cwd: "/w".into()
-        }
+        tools.judge(&call("read", &json!({"path": inside}))).await,
+        Decision::Allow
     );
+    let new_file = call(
+        "write",
+        &json!({"path": allowed.path().join("new/deep/file"), "content": "x"}),
+    );
+    assert_eq!(tools.judge(&new_file).await, Decision::Allow);
     Ok(())
+}
+
+#[tokio::test]
+async fn a_symlink_loop_does_not_trap_the_search() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    std::fs::write(dir.path().join("a.txt"), "needle\n")?;
+    std::os::unix::fs::symlink(dir.path(), dir.path().join("loop"))?;
+    let found = tools()
+        .run(&call(
+            "search",
+            &json!({"path": dir.path(), "pattern": "needle"}),
+        ))
+        .await;
+    assert_eq!(found.content.lines().count(), 1, "{}", found.content);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_tools_run_the_same_on_a_machine_in_memory() {
+    let system = Arc::new(InMemorySystem::with_files([("/w/a.md", "one\ntwo")]));
+    let tools = Tools::new(system.clone(), Guardrails::default());
+    let edited = tools
+        .run(&call(
+            "edit",
+            &json!({"path": "/w/a.md", "old_text": "two", "new_text": "2"}),
+        ))
+        .await;
+    assert!(!edited.is_error, "{}", edited.content);
+    assert_eq!(system.file("/w/a.md").as_deref(), Some("one\n2"));
+    let listed = tools.run(&call("list", &json!({"path": "/w"}))).await;
+    assert_eq!(listed.content, "a.md");
+    let shell = tools
+        .run(&call("shell", &json!({"command": "ls", "cwd": "/w"})))
+        .await;
+    assert!(shell.is_error);
 }

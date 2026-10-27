@@ -5,4 +5,4 @@ mod free_agent;
 mod middleware;
 
 pub use free_agent::{AgentError, Answer, AnswerEvent, FreeAgent, Query, QueryError, ToolOutcome};
-pub use middleware::{GuardrailsHook, Hook, Verdict};
+pub use middleware::{Hook, Verdict};

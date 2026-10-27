@@ -3,7 +3,7 @@
 
 use std::{future::Future, sync::Arc};
 
-use sietch_agents::{FreeAgent, GuardrailsHook};
+use sietch_agents::FreeAgent;
 use sietch_auth::TokenAuth;
 use sietch_common::SystemClock;
 use sietch_context::Context;
@@ -106,8 +106,7 @@ impl Daemon {
             Observability::new(config.prices, Arc::new(ledger)),
             Arc::new(SystemClock),
         )
-        .with_tools(Tools::new(Arc::new(LocalMachine)))
-        .with_hook(Arc::new(GuardrailsHook::new(guardrails)));
+        .with_tools(Tools::new(Arc::new(LocalMachine), guardrails));
 
         let mut registry = Registry::new(SupervisionPolicy::default());
         registry.serve(Http::new(

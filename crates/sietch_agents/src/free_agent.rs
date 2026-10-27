@@ -11,7 +11,7 @@ use sietch_model::{
 use sietch_observability::{Observability, ObservabilityError};
 use sietch_tools::Tools;
 
-use crate::{Hook, Verdict};
+use crate::{Hook, Verdict, middleware::GuardrailsHook};
 
 /// The most model calls one answer may take; a loop of tools past it is cut.
 const MAX_TURNS: usize = 32;
@@ -142,9 +142,12 @@ impl FreeAgent {
         }
     }
 
-    /// This agent with the base `tools`, offered on every call (ADR 0003).
+    /// This agent with the base `tools`, offered on every call (ADR 0003). Their guardrails
+    /// come with them, as the first hook, so a tool never runs unjudged.
     #[must_use]
     pub fn with_tools(mut self, tools: Tools) -> Self {
+        self.hooks
+            .insert(0, Arc::new(GuardrailsHook::new(tools.clone())));
         self.tools = Some(tools);
         self
     }
@@ -303,6 +306,10 @@ fn answer(answering: Answering) -> Answer {
             }
             let item = match answering.reply.next().await {
                 Some(Ok(ModelEvent::Text(text))) => {
+                    // The text of a later call starts a new paragraph of the whole answer.
+                    if answering.turn.text.is_empty() && !answering.text.is_empty() {
+                        answering.text.push_str("\n\n");
+                    }
                     answering.text.push_str(&text);
                     answering.turn.text.push_str(&text);
                     return Some((Ok(AnswerEvent::Text(text)), Some(answering)));

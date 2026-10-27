@@ -1,11 +1,22 @@
 //! A machine's local system, as the tools reach it.
 
-use std::{fmt, io, path::Path, time::Duration};
+use std::{
+    fmt, io,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use futures::future::BoxFuture;
 
 /// The local system of one machine: its files and its shell.
 pub trait LocalSystem: Send + Sync + fmt::Debug {
+    /// Where `path` really lands: absolute, with `.` and `..` applied and every symlink followed.
+    /// A path that does not exist yet resolves through its nearest existing ancestor.
+    ///
+    /// # Errors
+    /// [`io::Error`] when an existing part of the path cannot be resolved.
+    fn resolve(&self, path: &Path) -> BoxFuture<'_, io::Result<PathBuf>>;
+
     /// The text of the file at `path`.
     ///
     /// # Errors

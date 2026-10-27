@@ -5,7 +5,7 @@ use std::fmt;
 
 use futures::future::{self, BoxFuture, FutureExt as _};
 use sietch_common::AgentId;
-use sietch_guardrails::{Decision, Guardrails};
+use sietch_guardrails::Decision;
 use sietch_model::{CallReport, ToolCall, ToolResult};
 use sietch_tools::Tools;
 
@@ -47,26 +47,25 @@ pub trait Hook: Send + Sync + fmt::Debug {
     }
 }
 
-/// The guardrails as a hook: each tool call is judged before it runs. Until the approval queue
+/// The guardrails as a hook: each tool call is judged, on where it really lands, before it runs.
+/// The agent installs it with its tools, so tools never run unguarded. Until the approval queue
 /// exists (ticket 06), an action only Pedro can decide is refused.
 #[derive(Debug, Clone)]
 pub struct GuardrailsHook {
-    guardrails: Guardrails,
+    tools: Tools,
 }
 
 impl GuardrailsHook {
-    /// The hook judging with `guardrails`.
-    #[must_use]
-    pub const fn new(guardrails: Guardrails) -> Self {
-        Self { guardrails }
+    /// The hook judging calls to `tools` with their guardrails.
+    pub const fn new(tools: Tools) -> Self {
+        Self { tools }
     }
 }
 
 impl Hook for GuardrailsHook {
     fn before_tool<'a>(&'a self, _agent: AgentId, call: &'a ToolCall) -> BoxFuture<'a, Verdict> {
-        // A call the tools cannot read never runs anyway; the tool itself says why.
-        let verdict = Tools::action(call).map_or(Verdict::Proceed, |action| {
-            match self.guardrails.decide(&action) {
+        async move {
+            match self.tools.judge(call).await {
                 Decision::Allow => Verdict::Proceed,
                 Decision::Deny(reason) => {
                     Verdict::Refuse(format!("refused by the guardrails: {reason}"))
@@ -75,7 +74,7 @@ impl Hook for GuardrailsHook {
                     "needs Pedro's approval, which cannot be asked yet: {reason}"
                 )),
             }
-        });
-        future::ready(verdict).boxed()
+        }
+        .boxed()
     }
 }

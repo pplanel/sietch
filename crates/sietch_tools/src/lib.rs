@@ -3,10 +3,12 @@
 //! interface the Proxy service exposes: in process for the daemon's own machine, remote for the
 //! others once the Proxy speaks across daemons (ticket 14).
 
+mod in_memory;
 mod local;
 mod system;
 mod tools;
 
+pub use in_memory::InMemorySystem;
 pub use local::LocalMachine;
 pub use system::{CommandOutput, DirEntry, LocalSystem, SearchMatch};
 pub use tools::{ToolError, Tools};

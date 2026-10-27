@@ -4,5 +4,5 @@
 mod action;
 mod base;
 
-pub use action::Action;
+pub use action::{Action, ActionKind};
 pub use base::{Decision, Effect, Guardrails, GuardrailsError, Rule};

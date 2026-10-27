@@ -81,12 +81,13 @@ impl ModelRequest {
 }
 
 impl fmt::Debug for ModelRequest {
-    /// The stable prefix carries an agent's private identity, so only its size is shown.
+    /// The prefix carries an agent's private identity and the messages can carry the content of
+    /// any file a tool read, so only sizes are shown.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ModelRequest")
             .field("system_bytes", &self.system.as_ref().map(String::len))
             .field("tools", &self.tools.len())
-            .field("messages", &self.messages)
+            .field("messages", &self.messages.len())
             .finish()
     }
 }
@@ -211,13 +212,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_requests_debug_hides_the_private_prefix_but_not_the_prompt() {
+    fn a_requests_debug_hides_the_prefix_and_the_messages() {
         let shown = format!(
             "{:?}",
             ModelRequest::new("Hi").with_system("a very private self")
         );
         assert!(!shown.contains("private"), "{shown}");
-        assert!(shown.contains("Hi"), "{shown}");
+        assert!(!shown.contains("Hi"), "{shown}");
     }
 
     #[test]

@@ -9,7 +9,7 @@ use std::{
 
 use serde::Deserialize;
 use serde_json::json;
-use sietch_guardrails::Action;
+use sietch_guardrails::{Action, Decision, Guardrails};
 use sietch_model::{ToolCall, ToolResult, ToolSpec};
 
 use crate::LocalSystem;
@@ -27,6 +27,7 @@ const MAX_TIMEOUT: Duration = Duration::from_secs(600);
 #[derive(Debug, Clone)]
 pub struct Tools {
     system: Arc<dyn LocalSystem>,
+    guardrails: Guardrails,
 }
 
 /// Why a tool call cannot run.
@@ -48,6 +49,15 @@ pub enum ToolError {
     /// exactly what runs.
     #[error("{0} is not an absolute path")]
     Relative(PathBuf),
+    /// Where a path really lands could not be found out.
+    #[error("could not resolve {path}")]
+    Resolve {
+        /// The path.
+        path: PathBuf,
+        /// The cause.
+        #[source]
+        source: std::io::Error,
+    },
 }
 
 #[derive(Deserialize)]
@@ -106,11 +116,47 @@ enum Call {
     Shell(ShellInput),
 }
 
+impl Call {
+    /// The path the call acts on: for `shell`, the directory it runs in.
+    const fn path_mut(&mut self) -> &mut PathBuf {
+        match self {
+            Self::Read(ReadInput { path, .. })
+            | Self::Write(WriteInput { path, .. })
+            | Self::Edit(EditInput { path, .. })
+            | Self::List(PathInput { path })
+            | Self::Search(SearchInput { path, .. })
+            | Self::Shell(ShellInput { cwd: path, .. }) => path,
+        }
+    }
+
+    /// The action the call asks for.
+    fn action(&self) -> Action {
+        match self {
+            Self::Read(input) => Action::Read {
+                path: input.path.clone(),
+            },
+            Self::Write(WriteInput { path, .. }) | Self::Edit(EditInput { path, .. }) => {
+                Action::Write { path: path.clone() }
+            }
+            Self::List(input) => Action::List {
+                path: input.path.clone(),
+            },
+            Self::Search(input) => Action::Search {
+                path: input.path.clone(),
+            },
+            Self::Shell(input) => Action::Run {
+                command: input.command.clone(),
+                cwd: input.cwd.clone(),
+            },
+        }
+    }
+}
+
 impl Tools {
-    /// The base tools acting on `system`.
+    /// The base tools acting on `system`, judged by `guardrails`.
     #[must_use]
-    pub fn new(system: Arc<dyn LocalSystem>) -> Self {
-        Self { system }
+    pub fn new(system: Arc<dyn LocalSystem>, guardrails: Guardrails) -> Self {
+        Self { system, guardrails }
     }
 
     /// The base tools as offered to the model, always the same list in the same order.
@@ -171,31 +217,21 @@ impl Tools {
         ]
     }
 
-    /// The action `call` asks for, for the guardrails to judge before it runs.
-    ///
-    /// # Errors
-    /// [`ToolError`] when the call names no base tool, its input does not fit, or a path is not
-    /// absolute.
-    pub fn action(call: &ToolCall) -> Result<Action, ToolError> {
-        Ok(match parse(call)? {
-            Call::Read(input) => Action::Read { path: input.path },
-            Call::Write(WriteInput { path, .. }) | Call::Edit(EditInput { path, .. }) => {
-                Action::Write { path }
-            }
-            Call::List(input) => Action::List { path: input.path },
-            Call::Search(input) => Action::Search { path: input.path },
-            Call::Shell(input) => Action::Run {
-                command: input.command,
-                cwd: input.cwd,
-            },
-        })
+    /// What the guardrails say about `call`, judged on where its path really lands, symlinks
+    /// followed. A call that cannot be read or resolved is refused.
+    pub async fn judge(&self, call: &ToolCall) -> Decision {
+        match self.prepare(call).await {
+            Ok(prepared) => self.guardrails.decide(&prepared.action()),
+            Err(error) => Decision::Deny(error.to_string()),
+        }
     }
 
-    /// Run `call` and say how it went. A call that cannot run, or that fails, comes back as an
-    /// error result for the model to read; nothing here fails the turn.
+    /// Run `call` on the path it really lands on and say how it went. A call that cannot run, or
+    /// that fails, comes back as an error result for the model to read; nothing here fails the
+    /// turn. It does not judge the call: the agent runs only what [`Self::judge`] allowed.
     pub async fn run(&self, call: &ToolCall) -> ToolResult {
-        let outcome = match parse(call) {
-            Ok(parsed) => self.execute(parsed).await,
+        let outcome = match self.prepare(call).await {
+            Ok(prepared) => self.execute(prepared).await,
             Err(error) => Err(error.to_string()),
         };
         let (content, is_error) = match outcome {
@@ -208,6 +244,21 @@ impl Tools {
             content: truncate(content),
             is_error,
         }
+    }
+
+    /// `call` read as its tool's input, with its path resolved to where it really lands.
+    async fn prepare(&self, call: &ToolCall) -> Result<Call, ToolError> {
+        let mut parsed = parse(call)?;
+        let path = parsed.path_mut();
+        *path = self
+            .system
+            .resolve(path)
+            .await
+            .map_err(|source| ToolError::Resolve {
+                path: path.clone(),
+                source,
+            })?;
+        Ok(parsed)
     }
 
     async fn execute(&self, call: Call) -> Result<String, String> {
@@ -347,14 +398,8 @@ fn parse(call: &ToolCall) -> Result<Call, ToolError> {
         "shell" => Call::Shell(input("shell", text)?),
         other => return Err(ToolError::Unknown(other.to_owned())),
     };
-    let path = match &parsed {
-        Call::Read(ReadInput { path, .. })
-        | Call::Write(WriteInput { path, .. })
-        | Call::Edit(EditInput { path, .. })
-        | Call::List(PathInput { path })
-        | Call::Search(SearchInput { path, .. })
-        | Call::Shell(ShellInput { cwd: path, .. }) => path,
-    };
+    let mut parsed = parsed;
+    let path = parsed.path_mut();
     if !path.is_absolute() {
         return Err(ToolError::Relative(path.clone()));
     }

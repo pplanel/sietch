@@ -119,8 +119,9 @@ fn message_of(message: &Message) -> Result<rig::Message, ModelError> {
                 content.push(AssistantContent::text(&turn.text));
             }
             for call in &turn.tool_calls {
+                // The input is what the model sent; one that is not JSON cannot be replayed.
                 let arguments = serde_json::from_str(&call.input)
-                    .unwrap_or_else(|_| serde_json::Value::String(call.input.clone()));
+                    .map_err(|error| ModelError::Open(Box::new(error)))?;
                 content.push(AssistantContent::ToolCall(rig::ToolCall::from_wire(
                     &call.id,
                     ToolFunction::new(tool_name(&call.name)?, arguments),
@@ -201,7 +202,11 @@ fn ending(
     if let Some(message) = response.message() {
         match serde_json::to_string(&message) {
             Ok(native) => events.push_back(Ok(ModelEvent::Native(NativeTurn(native)))),
-            Err(error) => return VecDeque::from([Err(ModelError::Reply(Box::new(error)))]),
+            // The turn is then rebuilt from its text and calls on the next call; the report
+            // still goes out, so the call is recorded.
+            Err(error) => {
+                tracing::warn!(%error, "could not encode the provider's turn; it will be rebuilt");
+            }
         }
     }
     events.push_back(report_of(&response, id).map(ModelEvent::Finished));

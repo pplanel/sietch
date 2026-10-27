@@ -5,7 +5,7 @@ use std::{path::Path, sync::Arc};
 
 use futures::TryStreamExt as _;
 use serde_json::json;
-use sietch_agents::{AnswerEvent, FreeAgent, GuardrailsHook, Query, ToolOutcome};
+use sietch_agents::{AnswerEvent, FreeAgent, Hook, Query, ToolOutcome, Verdict};
 use sietch_common::{AgentId, FixedClock, Timestamp};
 use sietch_context::Context;
 use sietch_guardrails::Guardrails;
@@ -33,10 +33,10 @@ async fn world(model: ScriptedModel, guardrails: &str) -> anyhow::Result<World> 
         Observability::new(test_support::prices()?, ledger.clone()),
         Arc::new(FixedClock::at(Timestamp::from_unix_millis(0))),
     )
-    .with_tools(Tools::new(Arc::new(LocalMachine)))
-    .with_hook(Arc::new(GuardrailsHook::new(Guardrails::from_json(
-        guardrails,
-    )?)));
+    .with_tools(Tools::new(
+        Arc::new(LocalMachine),
+        Guardrails::from_json(guardrails)?,
+    ));
     Ok(World {
         model,
         history,
@@ -74,6 +74,7 @@ fn calling(calls: Vec<ToolCall>) -> anyhow::Result<ScriptedModel> {
 }
 
 fn allow_under(dir: &Path) -> String {
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_owned());
     json!({"rules": [
         {"effect": "allow", "actions": ["read", "list", "search"], "under": dir},
         {"effect": "deny", "actions": ["write"], "reason": "no writing today"}
@@ -198,5 +199,87 @@ async fn a_model_that_never_stops_calling_tools_is_cut_off() -> anyhow::Result<(
         world.history.entries().last().map(|entry| &entry.event),
         Some(HistoryEvent::Failed { .. })
     ));
+    Ok(())
+}
+
+/// A hook that records each point it is called at and refuses tools named "forbidden".
+#[derive(Debug, Default)]
+struct Recording(std::sync::Mutex<Vec<String>>);
+
+impl Recording {
+    fn push(&self, point: String) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(point);
+    }
+
+    fn points(&self) -> Vec<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl Hook for Recording {
+    fn before_turn(&self, _agent: AgentId) -> futures::future::BoxFuture<'_, ()> {
+        self.push("before turn".into());
+        Box::pin(async {})
+    }
+
+    fn after_turn<'a>(
+        &'a self,
+        _agent: AgentId,
+        _report: &'a CallReport,
+    ) -> futures::future::BoxFuture<'a, ()> {
+        self.push("after turn".into());
+        Box::pin(async {})
+    }
+
+    fn before_tool<'a>(
+        &'a self,
+        _agent: AgentId,
+        call: &'a ToolCall,
+    ) -> futures::future::BoxFuture<'a, Verdict> {
+        self.push(format!("before {}", call.name));
+        Box::pin(async move { Verdict::Proceed })
+    }
+
+    fn after_tool<'a>(
+        &'a self,
+        _agent: AgentId,
+        call: &'a ToolCall,
+        result: &'a ToolResult,
+    ) -> futures::future::BoxFuture<'a, ()> {
+        self.push(format!("after {} error={}", call.name, result.is_error));
+        Box::pin(async {})
+    }
+}
+
+#[tokio::test]
+async fn hooks_run_around_each_turn_and_each_tool() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let recording = Arc::new(Recording::default());
+    let mut world = world(
+        calling(vec![call("toolu_1", "list", &json!({"path": dir.path()}))])?,
+        &allow_under(dir.path()),
+    )
+    .await?;
+    world.agent = world.agent.with_hook(recording.clone());
+
+    ask(&world).await?;
+
+    assert_eq!(
+        recording.points(),
+        [
+            "before turn",
+            "after turn",
+            "before list",
+            "after list error=false",
+            "before turn",
+            "after turn"
+        ]
+    );
     Ok(())
 }
