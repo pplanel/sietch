@@ -1,10 +1,17 @@
 //! The approval queue through its interface: ask, alert, answer from anywhere, survive a restart.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
-use sietch_approvals::{Answer, ApprovalError, Approvals, InMemoryNotifier};
+use futures::future::BoxFuture;
+use sietch_approvals::{Answer, ApprovalError, Approvals, InMemoryNotifier, Kind};
 use sietch_common::{AgentId, FixedClock, Timestamp};
-use sietch_state::{InMemoryDurable, State};
+use sietch_state::{Durable, DurableError, InMemoryDurable, Key, Loaded, State, Version};
 
 const TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -131,6 +138,54 @@ async fn an_unknown_id_is_not_found() -> anyhow::Result<()> {
     assert!(matches!(
         queue.answer(missing, true, None).await,
         Err(ApprovalError::NotFound(_))
+    ));
+    Ok(())
+}
+
+/// A place that keeps the state in memory until its disk is pulled: from then on, a save brings
+/// the state's writer down with it.
+#[derive(Debug, Default)]
+struct PulledDisk {
+    kept: InMemoryDurable,
+    pulled: AtomicBool,
+}
+
+impl Durable for PulledDisk {
+    fn load(&self) -> BoxFuture<'_, Result<Loaded, DurableError>> {
+        self.kept.load()
+    }
+
+    fn save<'a>(
+        &'a self,
+        key: &'a Key,
+        version: Version,
+        value: Option<&'a [u8]>,
+    ) -> BoxFuture<'a, Result<(), DurableError>> {
+        if self.pulled.load(Ordering::SeqCst) {
+            std::panic::resume_unwind(Box::new("the disk was pulled"));
+        }
+        self.kept.save(key, version, value)
+    }
+}
+
+#[tokio::test]
+async fn expiring_waiting_actions_reports_a_state_that_fails() -> anyhow::Result<()> {
+    let disk = Arc::new(PulledDisk::default());
+    let queue = approvals(State::start_kept(disk.clone()).await?, Arc::default());
+    queue
+        .submit(
+            Kind::Action,
+            Some(AgentId::Liet),
+            "shell `git push`".into(),
+            "pushing is Pedro's call".into(),
+        )
+        .await?;
+
+    disk.pulled.store(true, Ordering::SeqCst);
+
+    assert!(matches!(
+        queue.expire_waiting_actions().await,
+        Err(ApprovalError::State(_))
     ));
     Ok(())
 }

@@ -135,7 +135,8 @@ impl DuckDbDurable {
         )
         .await?;
         db.execute(
-            "CREATE TABLE IF NOT EXISTS runtime_state_last (version BIGINT NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS runtime_state_last \
+             (id INTEGER PRIMARY KEY, version BIGINT NOT NULL)",
             vec![],
         )
         .await?;
@@ -200,33 +201,29 @@ impl Durable for DuckDbDurable {
         async move {
             let text = SqlValue::Text(key.as_str().to_owned());
             let number = i64::try_from(version.0).map_err(|error| DurableError(Box::new(error)))?;
-            match value {
-                Some(value) => {
-                    self.db
-                        .execute(
-                            "INSERT OR REPLACE INTO runtime_state VALUES (?, ?, ?)",
-                            vec![
-                                text,
-                                SqlValue::Integer(number),
-                                SqlValue::Blob(value.to_vec()),
-                            ],
-                        )
-                        .await?;
-                }
-                None => {
-                    self.db
-                        .execute("DELETE FROM runtime_state WHERE key = ?", vec![text])
-                        .await?;
-                }
-            }
+            let row = match value {
+                Some(value) => (
+                    "INSERT OR REPLACE INTO runtime_state VALUES (?, ?, ?)".to_owned(),
+                    vec![
+                        text,
+                        SqlValue::Integer(number),
+                        SqlValue::Blob(value.to_vec()),
+                    ],
+                ),
+                None => (
+                    "DELETE FROM runtime_state WHERE key = ?".to_owned(),
+                    vec![text],
+                ),
+            };
+            // The row and the last version go together, or neither does.
             self.db
-                .execute("DELETE FROM runtime_state_last", vec![])
-                .await?;
-            self.db
-                .execute(
-                    "INSERT INTO runtime_state_last VALUES (?)",
-                    vec![SqlValue::Integer(number)],
-                )
+                .execute_all(vec![
+                    row,
+                    (
+                        "INSERT OR REPLACE INTO runtime_state_last VALUES (1, ?)".to_owned(),
+                        vec![SqlValue::Integer(number)],
+                    ),
+                ])
                 .await?;
             Ok(())
         }

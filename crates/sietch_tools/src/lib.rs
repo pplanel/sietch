@@ -11,4 +11,4 @@ mod tools;
 pub use in_memory::InMemorySystem;
 pub use local::LocalMachine;
 pub use system::{CommandOutput, DirEntry, LocalSystem, SearchMatch};
-pub use tools::{ToolError, Tools};
+pub use tools::{Prepared, ToolError, Tools};

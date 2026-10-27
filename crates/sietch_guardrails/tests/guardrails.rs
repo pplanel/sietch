@@ -161,3 +161,21 @@ fn a_replaced_replica_decides_anew_without_rebuilding_who_holds_it() -> anyhow::
     assert_eq!(held.current().decide(&read("/work/a")), Decision::Allow);
     Ok(())
 }
+
+#[test]
+fn no_project_rule_loosens_a_base_deny() -> anyhow::Result<()> {
+    let guardrails = guardrails()?.with_projects(vec![ProjectRule {
+        project: PathBuf::from("/work"),
+        rule: rule(Effect::Allow, None),
+    }]);
+    assert_eq!(
+        guardrails.decide(&read("/work/secrets/key")),
+        Decision::Deny("secrets are off limits".into())
+    );
+    let everywhere = ProjectRule {
+        project: PathBuf::from("/"),
+        rule: rule(Effect::Allow, None),
+    };
+    assert!(everywhere.problem().is_some());
+    Ok(())
+}
