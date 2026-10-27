@@ -6,4 +6,4 @@ mod notifier;
 mod queue;
 
 pub use notifier::{InMemoryNotifier, Notifier, NotifyError, TerminalNotifier};
-pub use queue::{Answer, Approval, ApprovalError, ApprovalId, Approvals, Status};
+pub use queue::{Answer, Approval, ApprovalError, ApprovalId, Approvals, Kind, Status};

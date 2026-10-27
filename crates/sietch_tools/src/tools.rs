@@ -9,7 +9,7 @@ use std::{
 
 use serde::Deserialize;
 use serde_json::json;
-use sietch_guardrails::{Action, Decision, Guardrails};
+use sietch_guardrails::{Action, Decision, Replica};
 use sietch_model::{ToolCall, ToolResult, ToolSpec};
 
 use crate::LocalSystem;
@@ -27,7 +27,7 @@ const MAX_TIMEOUT: Duration = Duration::from_secs(600);
 #[derive(Debug, Clone)]
 pub struct Tools {
     system: Arc<dyn LocalSystem>,
-    guardrails: Guardrails,
+    guardrails: Replica,
 }
 
 /// Why a tool call cannot run.
@@ -153,10 +153,13 @@ impl Call {
 }
 
 impl Tools {
-    /// The base tools acting on `system`, judged by `guardrails`.
+    /// The base tools acting on `system`, judged by `guardrails` as they are at each call.
     #[must_use]
-    pub fn new(system: Arc<dyn LocalSystem>, guardrails: Guardrails) -> Self {
-        Self { system, guardrails }
+    pub fn new(system: Arc<dyn LocalSystem>, guardrails: impl Into<Replica>) -> Self {
+        Self {
+            system,
+            guardrails: guardrails.into(),
+        }
     }
 
     /// The base tools as offered to the model, always the same list in the same order.
@@ -230,7 +233,7 @@ impl Tools {
     /// followed. A call that cannot be read or resolved is refused.
     pub async fn judge(&self, call: &ToolCall) -> Decision {
         match self.prepare(call).await {
-            Ok(prepared) => self.guardrails.decide(&prepared.action()),
+            Ok(prepared) => self.guardrails.current().decide(&prepared.action()),
             Err(error) => Decision::Deny(error.to_string()),
         }
     }

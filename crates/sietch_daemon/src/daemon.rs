@@ -8,7 +8,7 @@ use sietch_approvals::{ApprovalError, Approvals, TerminalNotifier};
 use sietch_auth::TokenAuth;
 use sietch_common::SystemClock;
 use sietch_context::Context;
-use sietch_guardrails::{Guardrails, GuardrailsError};
+use sietch_guardrails::{Base, Guardrails, GuardrailsError, Replica};
 use sietch_history::{HistoryError, LocalHistory};
 use sietch_identity::{Identity, LocalIdentityStore};
 use sietch_model::AnthropicModel;
@@ -20,8 +20,8 @@ use sietch_tools::{LocalMachine, Tools};
 use sietch_transport::Http;
 
 use crate::{
-    ApprovalsService, ChatService, Config, Directories, HealthService, Registry, RegistryError,
-    Served, ServedError, SupervisionPolicy,
+    ApprovalsService, ChatService, Config, Directories, GuardrailsService, GuardrailsServiceError,
+    HealthService, Registry, RegistryError, Served, ServedError, SupervisionPolicy,
 };
 
 /// A sietch daemon, built from its configuration.
@@ -51,6 +51,9 @@ pub enum DaemonError {
     /// The runtime state could not be loaded.
     #[error("could not load the runtime state")]
     State(#[from] DurableError),
+    /// The guardrails could not be seeded or synced.
+    #[error("could not load the guardrails")]
+    GuardrailsState(#[from] GuardrailsServiceError),
     /// The approval queue could not be read.
     #[error("could not read the approval queue")]
     Approvals(#[from] ApprovalError),
@@ -105,7 +108,7 @@ impl Daemon {
         let kept = DuckDbDurable::open(backend.connect().await?).await?;
         let state = State::start_kept(Arc::new(kept)).await?;
         let approvals = Approvals::new(
-            state,
+            state.clone(),
             Arc::new(TerminalNotifier::default()),
             Arc::new(SystemClock),
             config.approval_timeout,
@@ -126,7 +129,11 @@ impl Daemon {
             config.model.id.clone(),
             config.model.max_tokens.get(),
         );
-        let guardrails = guardrails(config.guardrails.as_deref()).await?;
+        let base = guardrails(config.guardrails.as_deref()).await?;
+        let replica = Replica::default();
+        let guardrails = GuardrailsService::new(state.clone(), approvals.clone(), replica.clone());
+        guardrails.seed(&base).await?;
+        guardrails.sync().await?;
         let diary = Diary::new(identity.clone(), Arc::new(SystemClock));
         let agent = FreeAgent::new(
             Context::new(identity),
@@ -135,7 +142,7 @@ impl Daemon {
             Observability::new(config.prices, Arc::new(ledger)),
             Arc::new(SystemClock),
         )
-        .with_tools(Tools::new(Arc::new(LocalMachine), guardrails))
+        .with_tools(Tools::new(Arc::new(LocalMachine), replica))
         .with_diary(diary)
         .with_approvals(approvals.clone());
 
@@ -145,6 +152,7 @@ impl Daemon {
             Arc::new(TokenAuth::new(config.api_token)),
         ));
         registry.register(HealthService::new(registry.health()))?;
+        registry.register(guardrails)?;
         registry.register(ChatService::new(agent, served))?;
         registry.register(ApprovalsService::new(approvals))?;
         tracing::info!(listen = %config.listen, model = %config.model.id, "sietch daemon running");
@@ -154,12 +162,12 @@ impl Daemon {
     }
 }
 
-/// The guardrails base in the file at `path`; without one, an empty base, which leaves every
-/// action to Pedro.
-async fn guardrails(path: Option<&std::path::Path>) -> Result<Guardrails, DaemonError> {
+/// The guardrails base in the file at `path`, which seeds the guardrails on the first run;
+/// without one, an empty base, which leaves every action to Pedro.
+async fn guardrails(path: Option<&std::path::Path>) -> Result<Base, DaemonError> {
     let Some(path) = path else {
-        tracing::warn!("no guardrails base configured: every tool call is refused");
-        return Ok(Guardrails::default());
+        tracing::warn!("no guardrails base configured: every tool call is left to Pedro");
+        return Ok(Base::default());
     };
     let base =
         tokio::fs::read_to_string(path)
@@ -168,5 +176,5 @@ async fn guardrails(path: Option<&std::path::Path>) -> Result<Guardrails, Daemon
                 path: path.to_owned(),
                 source,
             })?;
-    Ok(Guardrails::from_json(&base)?)
+    Ok(Guardrails::from_json(&base)?.base().clone())
 }
