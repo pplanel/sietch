@@ -11,13 +11,12 @@
 - [ ] Spike first: two competing writers against a NATS JetStream server prove that a write made under a lost lease is refused atomically. If it cannot be done, stop and tell Pedro; ADR 0009 is reopened.
 - [ ] The lease service is a binary of its own; the daemon reaches it over a local socket transport.
 - [ ] State store adapter for NATS: conditional write and watch.
-- [ ] The lease service renews the lease only while the daemon's heartbeat arrives; a daemon that stops sending it loses the lease at its TTL.
+- [ ] The lease service renews the lease only while the daemon's heartbeat arrives; a daemon that stops sending it loses the lease and the mandate at its TTL, and taking the lease again gives the next mandate.
 - [ ] The lease service sees the daemon's process die, SIGKILL included, and releases the lease at once.
 - [ ] Killing the daemon does not stop the lease service.
 - [ ] A principal that cannot renew its lease steps down.
 - [ ] Tests through the interface with the in-memory store and a fake clock; the NATS adapter against a `nats-server` on localhost, no other network.
 
-**Questions for Pedro:**
+**To debate when this ticket starts, with a spike:** is the lease service the parent of the daemon (`waitpid`, no PID reuse) or its sibling under launchd (`kqueue` process watch, with the PID reuse window)? List the pros and cons first.
 
-- Is the lease service the parent of the daemon (`waitpid`, no PID reuse) or its sibling under launchd (`kqueue` process watch, with the PID reuse window)?
-- `nats-server` must come from the flake dev shell; adding it to the flake needs his ok.
+**Infra:** nothing before this ticket needs it. When it starts, `nats-server` must come from the flake dev shell (a flake change, with Pedro's ok) and the cluster from nix-darwin.

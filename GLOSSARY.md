@@ -111,7 +111,7 @@ A sietch process with its own lifecycle, running routines under a supervisor. It
 A way to reach the daemon (HTTP now). It translates a protocol into calls on the daemon core and holds no logic of its own.
 
 **Role**:
-The function a daemon serves at a given moment: principal or proxy.
+The function a daemon serves at a given moment: principal or proxy. It is a value the daemon core routes by, and it follows from who holds the lease.
 _Avoid_: mode
 
 **Principal**:

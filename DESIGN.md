@@ -95,7 +95,7 @@ flowchart LR
 | Daemon core | What the daemon can do, as an in-process interface, under a supervisor that runs the routines. | — | [P] ADR 0010 |
 | Transports | HTTP with SSE for clients; a local socket and others later. Each translates a protocol and holds no logic. gRPC is a separate channel: the principal commands a proxy's local system with it. | — | [D] 21, 24; [P] ADR 0010 |
 | Authentication | Who may call the API. | `Auth` | [D] 29 |
-| Role | Asks the lease service for the role and the mandate; the lease service holds the lease and the promotion from proxy to principal, and every write to the state store carries the mandate (fencing). | lease-service client | [D] 55, 56, 60; [P] ADR 0009 |
+| Role | A value (principal or proxy), read from the lease service's view; the daemon core routes by it. It has no logic of its own: the lease, the mandate and the promotion from proxy to principal belong to the lease service, and every write to the state store carries the mandate (fencing). | lease-service client | [D] 55, 56, 60; [P] ADR 0009 |
 | Agents | Free agents and sessions; who opens and who closes. | — | [D] 14, 26, 30, 32 |
 | Context | Assembles each call: stable prefix, core, diary on demand. | — | [D] 18, 40 |
 | Identity | Core; diary search; single, serialized, versioned and transactional writer; evidence gate. | `IdentityStore`, `SecretStorage` | [D] 13, 17, 34, 48; ADR 0005 |
@@ -248,7 +248,7 @@ Pedro edits the base → single service → replicas sync. A local edit is merge
 | Concrete adapters: authentication, notification, storages, `SecretStorage` | traits decided |
 | Atomic fencing on NATS: a write under a lost lease refused across keys (candidate: one stream with expected-last-sequence); also the TTL semantics of the chosen NATS version | [P] ADR 0009, ticket 14a spike |
 | Identity and history are local files today: their refusal of an old mandate, and their reach from a new principal on another machine | [P] ticket 15 |
-| The lease service as parent or sibling of the daemon (`waitpid` or a kqueue watch) | [P] ticket 14a |
+| The lease service as parent or sibling of the daemon (`waitpid` or a kqueue watch): debate the pros and cons and spike when 14a starts | [P] ticket 14a |
 | Whether gRPC is ever consolidated into NATS (not proposed for v1) | [P] ADR 0009 |
 | Ticket numbers: 01a, 14a and 14b are lettered to keep blockers-first order; renumber when Pedro approves | [P] |
 | Self evolution and dreaming | out of scope |

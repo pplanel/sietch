@@ -14,6 +14,6 @@
 - [ ] The interrupted turn restarts without redoing any interrupted tool.
 - [ ] A stuck principal that writes with the old mandate is refused (by identity, history and runtime state).
 - [ ] The former principal comes back as a proxy.
-- [ ] Tests for the Role module, plus a test with two daemons in the same process sharing an in-memory state store.
+- [ ] Tests for the lease service and for routing by role, plus a test with two daemons in the same process sharing an in-memory state store.
 
 **Open:** identity and history are local files today, outside the arbiter, so their refusal of an old mandate and their reach from a new principal on another machine are not settled (DESIGN §6).

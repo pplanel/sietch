@@ -177,7 +177,7 @@ The agents are unique and not tied to any machine. The identity (self and diary)
 
 - **A good test** tests a module's external behavior through its interface, never its internal details. A test must not break when the implementation changes and the behavior does not.
 - **One seam per module**, as Pedro chose. Each module is tested through its public interface, with the traits it depends on swapped for in-memory adapters. The model is a scripted fake. What each module covers:
-  - Role: lease, mandate, expiry, priority, former principal coming back as a proxy.
+  - Lease service: lease, mandate, expiry, priority, former principal coming back as a proxy.
   - Identity: next version, transaction, rollback, single writer with concurrent sessions, evidence gate, refusal without a key.
   - Guardrails: base + project rules, offline replica, local edit that applies only to the project, change without restart.
   - Approvals: enqueue, answer from any client, survive failover.
@@ -188,7 +188,7 @@ The agents are unique and not tied to any machine. The identity (self and diary)
   - Events: each kind wakes the right free agent.
   - History: write to the local log, read through search.
   - Observability: the ledger sums what the model fake reports.
-- **Failover**: in the Role module, one more test with two daemons in the same process, sharing an in-memory state store.
+- **Failover**: in the lease service tests, one more test with two daemons in the same process, sharing an in-memory state store.
 - **Prior art:** the `in_a_diet` tests (50, only as a style reference) and those of the `rig` crate. Clippy pedantic and `unsafe_code` forbidden, as in `in_a_diet`.
 
 ## Out of Scope

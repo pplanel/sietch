@@ -11,6 +11,7 @@ The daemons on the three Macs and the VPS share one arbiter: a NATS JetStream cl
 Rules that come with it:
 
 - A principal that cannot renew its lease stops (steps down).
+- A daemon that does not renew within the TTL loses the lease and the mandate with it; taking the lease again gives the next mandate.
 - The cluster has 3 voting nodes (the VPS and two Macs); the fourth place is a client or a leaf node. Four voters tolerate no more failures than three.
 - The local process watch is a fast signal: the lease service releases the lease early only when it knows the process is dead. Between machines, the lease is the truth.
 - The daemon asks its own lease service, over a local socket, for its role and mandate; only the lease service acquires, renews and releases the lease. It renews only while the daemon's heartbeat arrives, so a hung daemon cannot keep it.
