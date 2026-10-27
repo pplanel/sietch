@@ -20,7 +20,7 @@ sietch_model = { workspace = true }
 sietch_observability = { workspace = true }
 sietch_tools = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["rt"] }
+tokio = { workspace = true, features = ["rt", "sync"] }
 tracing = { workspace = true }
 my-workspace-hack.workspace = true
 

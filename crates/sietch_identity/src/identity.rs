@@ -224,12 +224,6 @@ impl Identity {
         let core = seal(import.core)?;
         // The core goes last: it is what marks the import complete, so an interrupted import can
         // simply be run again.
-        self.store
-            .write_version(agent, Part::Diary, 1, diary.clone())
-            .await?;
-        self.store
-            .write_version(agent, Part::Core, 1, core.clone())
-            .await?;
         self.store.write(agent, Part::Diary, diary).await?;
         self.store.write(agent, Part::Core, core).await?;
         Ok(())
@@ -253,11 +247,13 @@ impl Identity {
             .open(agent, &key, Part::Diary)
             .await?
             .unwrap_or_default();
+        // `\n## ` opens an entry, so inside one it is pushed one level down.
+        let inside = |text: &str| text.trim().replace("\n## ", "\n### ");
         let added = format!(
             "{diary}\n\n## {}\n\n{}\n\nEvidence: {}\n",
             at.unix_millis(),
-            entry.text.trim(),
-            entry.evidence.trim()
+            inside(&entry.text),
+            inside(&entry.evidence)
         );
         self.change(agent, &key, Part::Diary, &added).await
     }
@@ -494,8 +490,7 @@ mod tests {
 
         let stored = world.store.stored();
 
-        // The core and the diary, each current and as its first version.
-        assert_eq!(stored.len(), 4);
+        assert_eq!(stored.len(), 2);
         assert!(!holds(&stored, "I am Liet."));
         assert!(!holds(&stored, "a private moment"));
     }

@@ -4,9 +4,10 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 use serde_json::json;
-use sietch_common::{AgentId, Clock, error_chain};
+use sietch_common::{AgentId, Clock, Timestamp, error_chain};
 use sietch_identity::{DiaryEntry, Identity};
 use sietch_model::{ToolCall, ToolResult, ToolSpec};
+use tokio::sync::mpsc;
 
 /// The most diary entries one search brings back.
 const MAX_FOUND: usize = 10;
@@ -16,7 +17,11 @@ const MAX_FOUND: usize = 10;
 pub struct Diary {
     identity: Identity,
     clock: Arc<dyn Clock>,
+    writes: mpsc::Sender<(AgentId, DiaryEntry, Timestamp)>,
 }
+
+/// How many diary entries may wait for the writer before a call is told to try later.
+const PENDING_WRITES: usize = 64;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -32,10 +37,31 @@ struct SearchInput {
 }
 
 impl Diary {
-    /// The diary tools over `identity`, dating entries with `clock`.
+    /// The diary tools over `identity`, dating entries with `clock`. Entries are written in
+    /// the background, one at a time and in the order they were taken, by a task on the current
+    /// Tokio runtime that runs until the last clone is dropped.
+    ///
+    /// # Panics
+    /// Outside a Tokio runtime, as `tokio::spawn` does.
     #[must_use]
     pub fn new(identity: Identity, clock: Arc<dyn Clock>) -> Self {
-        Self { identity, clock }
+        let (writes, mut pending) =
+            mpsc::channel::<(AgentId, DiaryEntry, Timestamp)>(PENDING_WRITES);
+        let diary_writer = identity.clone();
+        // The write runs outside the conversation (ADR 0005); a failure is an operational error,
+        // logged here, with the next version kept.
+        tokio::spawn(async move {
+            while let Some((agent, entry, at)) = pending.recv().await {
+                if let Err(error) = diary_writer.write_diary(agent, entry, at).await {
+                    tracing::error!(%agent, error = %error_chain(&error), "could not write the diary entry");
+                }
+            }
+        });
+        Self {
+            identity,
+            clock,
+            writes,
+        }
     }
 
     /// The diary tools as offered to the model, always the same.
@@ -97,15 +123,9 @@ impl Diary {
         let input: WriteInput = serde_json::from_str(input).map_err(|error| error.to_string())?;
         let entry =
             DiaryEntry::new(input.text, input.evidence).map_err(|error| error.to_string())?;
-        let identity = self.identity.clone();
-        let at = self.clock.now();
-        // Detached on purpose: the write runs outside the conversation (ADR 0005), and its
-        // failure is an operational error, logged here and kept as the next version.
-        tokio::spawn(async move {
-            if let Err(error) = identity.write_diary(agent, entry, at).await {
-                tracing::error!(%agent, error = %error_chain(&error), "could not write the diary entry");
-            }
-        });
+        self.writes
+            .try_send((agent, entry, self.clock.now()))
+            .map_err(|_| "the diary is busy; try again later".to_owned())?;
         Ok("noted; the entry is written outside this conversation".into())
     }
 

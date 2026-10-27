@@ -199,12 +199,19 @@ impl IdentityStore for LocalIdentityStore {
             fs::create_dir_all(self.versions_dir(agent, part))
                 .await
                 .map_err(write)?;
-            if fs::try_exists(&path).await.map_err(write)? {
-                return Err(StoreError::VersionExists { version });
-            }
-            let temporary = path.with_extension("age.tmp");
+            // Write beside, then link into place: a link never replaces an existing file, so two
+            // writers racing on one version cannot overwrite each other.
+            let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
             fs::write(&temporary, bytes).await.map_err(write)?;
-            fs::rename(&temporary, &path).await.map_err(write)
+            let linked = fs::hard_link(&temporary, &path).await;
+            fs::remove_file(&temporary).await.map_err(write)?;
+            match linked {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                    Err(StoreError::VersionExists { version })
+                }
+                Err(source) => Err(write(source)),
+            }
         })
     }
 
@@ -420,6 +427,46 @@ mod tests {
         assert_eq!(
             store.read(AgentId::Thufir, Part::Diary).await.unwrap(),
             Some(b"x".to_vec())
+        );
+    }
+
+    #[tokio::test]
+    async fn local_versions_round_trip_never_replace_and_ignore_strays() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = LocalIdentityStore::new(dir.path());
+        store
+            .write_version(AgentId::Liet, Part::Core, 1, b"one".to_vec())
+            .await
+            .unwrap();
+        store
+            .write_version(AgentId::Liet, Part::Core, 2, b"two".to_vec())
+            .await
+            .unwrap();
+        assert!(matches!(
+            store
+                .write_version(AgentId::Liet, Part::Core, 2, b"again".to_vec())
+                .await,
+            Err(StoreError::VersionExists { version: 2 })
+        ));
+        std::fs::write(dir.path().join("liet/core.versions/3.age.tmp"), b"stray").unwrap();
+
+        assert_eq!(
+            store.versions(AgentId::Liet, Part::Core).await.unwrap(),
+            vec![1, 2]
+        );
+        assert_eq!(
+            store
+                .read_version(AgentId::Liet, Part::Core, 2)
+                .await
+                .unwrap(),
+            Some(b"two".to_vec())
+        );
+        assert_eq!(
+            store
+                .read_version(AgentId::Liet, Part::Diary, 1)
+                .await
+                .unwrap(),
+            None
         );
     }
 }

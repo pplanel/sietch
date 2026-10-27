@@ -1,6 +1,6 @@
 //! `sietch`: runs the daemon until interrupted, or manages the identity of the agents.
 
-use std::path::PathBuf;
+use std::{io::Write as _, path::PathBuf};
 
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
@@ -102,7 +102,7 @@ async fn self_versions(agent: AgentId) -> anyhow::Result<()> {
         .await
         .with_context(|| format!("could not read the versions of {agent}'s self"))?;
     let listed: Vec<String> = versions.iter().map(ToString::to_string).collect();
-    tracing::info!(%agent, versions = %listed.join(" "), "the versions of the self");
+    writeln!(std::io::stdout(), "{}", listed.join(" ")).context("could not print the versions")?;
     Ok(())
 }
 
@@ -114,7 +114,11 @@ async fn self_rollback(agent: AgentId, version: u64) -> anyhow::Result<()> {
         .roll_back_core(agent, Version(version))
         .await
         .with_context(|| format!("could not roll {agent}'s self back to v{version}"))?;
-    tracing::info!(%agent, from = %Version(version), now = %applied, "rolled the self back");
+    writeln!(
+        std::io::stdout(),
+        "{agent}'s self is back to v{version}, now {applied}"
+    )
+    .context("could not print the result")?;
     Ok(())
 }
 
