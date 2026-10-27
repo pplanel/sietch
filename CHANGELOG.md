@@ -2,6 +2,17 @@
 
 All notable changes to this workspace will be documented in this file.
 
+## [0.3.0] - 2026-10-27
+
+### Features
+
+- **(identity)** Encrypt each agent's identity with its own key ([`8fa2143`](https://github.com/org/repo/commit/8fa21438d59c0a94a574f4ef1dc96e06c8c9856a))
+- **(sietch)** Serve a chosen agent with its own identity ([`dfe7a4e`](https://github.com/org/repo/commit/dfe7a4e1d0089dc1c3567276845ca3dc1b6e40ec))
+
+### Refactoring
+
+- **(test_support)** Share the test fixtures across crates ([`b7921ff`](https://github.com/org/repo/commit/b7921ffcd74829c5beb6df21f98e3a7b4e8a5658))
+
 ## [0.2.3] - 2026-10-27
 
 ### Bug Fixes
