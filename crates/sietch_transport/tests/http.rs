@@ -1,7 +1,7 @@
 //! The HTTP transport, driven through its router: what a service hands it is served only to an
 //! authenticated caller.
 
-use std::sync::Arc;
+use std::{net::SocketAddr, sync::Arc};
 
 use axum::{
     Router,
@@ -19,7 +19,10 @@ use tower::ServiceExt;
 const TOKEN: &str = "tok-7f3a";
 
 fn http() -> Http {
-    Http::new(Arc::new(TokenAuth::new(SecretString::from(TOKEN))))
+    Http::new(
+        SocketAddr::from(([127, 0, 0, 1], 0)),
+        Arc::new(TokenAuth::new(SecretString::from(TOKEN))),
+    )
 }
 
 fn service() -> Router {
@@ -32,7 +35,7 @@ async fn get_ping(authorization: Option<&str>) -> anyhow::Result<Response> {
         request = request.header(header::AUTHORIZATION, authorization);
     }
     Ok(http()
-        .router(service())
+        .router(vec![service()])
         .oneshot(request.body(Body::empty())?)
         .await?)
 }
@@ -69,6 +72,21 @@ async fn a_wrong_token_gets_the_same_refusal() -> anyhow::Result<()> {
     for response in [wrong, malformed] {
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         assert_eq!(body(response).await?, r#"{"error":"unauthenticated"}"#);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_endpoints_of_several_services_are_served_together() -> anyhow::Result<()> {
+    let other = Router::new().route("/other", get(|| async { "other" }));
+    let router = http().router(vec![service(), other]);
+    for (path, expected) in [("/ping", "pong"), ("/other", "other")] {
+        let request = Request::get(path)
+            .header(header::AUTHORIZATION, format!("Bearer {TOKEN}"))
+            .body(Body::empty())?;
+        let response = router.clone().oneshot(request).await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(body(response).await?, expected);
     }
     Ok(())
 }

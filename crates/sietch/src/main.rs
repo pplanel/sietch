@@ -96,8 +96,10 @@ async fn serve() -> anyhow::Result<()> {
     let config = Config::from_env()
         .await
         .context("could not configure the daemon")?;
-    Daemon::new(config).run(shutdown()).await;
-    Ok(())
+    Daemon::new(config)
+        .run(shutdown())
+        .await
+        .context("could not run the daemon")
 }
 
 /// Resolves on Ctrl-C. If the signal cannot be listened for, the daemon stops rather than run

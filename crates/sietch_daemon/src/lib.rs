@@ -14,6 +14,6 @@ pub use config::{Config, ConfigError, Directories};
 pub use daemon::Daemon;
 pub use health::{HealthReport, HealthView, ServiceHealth};
 pub use logging::{LoggingError, start_logging};
-pub use registry::{HealthPolicy, Registry};
-pub use service::{Health, Service, ServiceError, Shutdown, Status};
+pub use registry::{Registry, RegistryError, SupervisionPolicy};
+pub use service::{Health, Service, ServiceError, Status, Supervisor};
 pub use services::HealthService;

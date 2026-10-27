@@ -2,8 +2,6 @@
 //! HTTP. It answers 200 while nothing is down and 503 otherwise, with each service's status:
 //! `{"status": "degraded", "services": [{"name": "a", "status": "degraded", "reason": "..."}]}`.
 
-use std::net::SocketAddr;
-
 use axum::{
     Json, Router,
     extract::State,
@@ -11,81 +9,36 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use futures::future::{self, BoxFuture, FutureExt as _};
 use serde::Serialize;
-use sietch_transport::{Http, HttpError};
+use sietch_transport::Http;
 
-use crate::{Health, HealthReport, HealthView, Service, ServiceError, Shutdown, Status};
+use crate::{HealthReport, HealthView, Service, Status};
 
 /// Serves the registry's health over HTTP.
 #[derive(Debug)]
 pub struct HealthService {
-    listen: SocketAddr,
-    http: Http,
     health: HealthView,
 }
 
-/// Why the Health service stopped.
-#[derive(Debug, thiserror::Error)]
-enum HealthServiceError {
-    /// The address could not be listened on.
-    #[error("could not listen on {listen}")]
-    Listen {
-        listen: SocketAddr,
-        #[source]
-        source: std::io::Error,
-    },
-    /// The HTTP transport failed.
-    #[error(transparent)]
-    Http(#[from] HttpError),
-}
-
 impl HealthService {
-    /// The service, showing `health` on `listen` through `http`.
+    /// The service, showing `health`.
     #[must_use]
-    pub const fn new(listen: SocketAddr, http: Http, health: HealthView) -> Self {
-        Self {
-            listen,
-            http,
-            health,
-        }
-    }
-
-    /// What the service serves, before any transport.
-    pub fn routes(&self) -> Router {
-        Router::new()
-            .route("/health", get(show))
-            .with_state(self.health.clone())
-    }
-
-    async fn serve(&self, shutdown: Shutdown) -> Result<(), HealthServiceError> {
-        let listener = tokio::net::TcpListener::bind(self.listen)
-            .await
-            .map_err(|source| HealthServiceError::Listen {
-                listen: self.listen,
-                source,
-            })?;
-        tracing::info!(listen = %self.listen, "serving health");
-        self.http
-            .serve(listener, self.routes(), shutdown.requested())
-            .await?;
-        Ok(())
+    pub const fn new(health: HealthView) -> Self {
+        Self { health }
     }
 }
 
 impl Service for HealthService {
+    type Transport = Http;
+
     fn name(&self) -> &'static str {
         "health"
     }
 
-    fn run(&self, shutdown: Shutdown) -> BoxFuture<'_, Result<(), ServiceError>> {
-        self.serve(shutdown)
-            .map(|served| served.map_err(ServiceError::new))
-            .boxed()
-    }
-
-    fn health(&self) -> BoxFuture<'_, Health> {
-        future::ready(Health::up()).boxed()
+    fn endpoint(&self) -> Router {
+        Router::new()
+            .route("/health", get(show))
+            .with_state(self.health.clone())
     }
 }
 

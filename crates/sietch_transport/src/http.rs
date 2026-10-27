@@ -1,10 +1,10 @@
-//! HTTP: serves a `tower::Service` to the callers the authentication accepts, and to no one else.
+//! HTTP: serves the routes services deliver, on one listener, to the callers the authentication
+//! accepts and to no one else.
 
-use std::{convert::Infallible, future::Future, sync::Arc};
+use std::{net::SocketAddr, sync::Arc};
 
 use axum::{
     Json, Router,
-    body::Body,
     extract::{Request, State},
     http::{HeaderValue, StatusCode, header},
     middleware::{self, Next},
@@ -18,68 +18,78 @@ use axum_extra::{
 use serde_json::json;
 use sietch_auth::{Auth, AuthError, Credential};
 use sietch_common::error_chain;
-use tower::Service;
+use tokio_util::sync::CancellationToken;
 
-/// The HTTP transport. Everything it serves sits behind its authentication.
+use crate::Transport;
+
+/// The HTTP transport: one listener for every service that chose it. Everything it serves sits
+/// behind its authentication.
 #[derive(Debug, Clone)]
 pub struct Http {
+    listen: SocketAddr,
     auth: Arc<dyn Auth>,
 }
 
 /// Why the HTTP transport stopped serving.
 #[derive(Debug, thiserror::Error)]
 pub enum HttpError {
+    /// The address could not be listened on.
+    #[error("could not listen on {listen}")]
+    Listen {
+        /// The address.
+        listen: SocketAddr,
+        /// The cause.
+        #[source]
+        source: std::io::Error,
+    },
     /// The server failed while serving.
     #[error("the HTTP server failed")]
     Serve(#[source] std::io::Error),
 }
 
 impl Http {
-    /// The transport, letting through only the callers `auth` accepts.
+    /// The transport listening on `listen`, letting through only the callers `auth` accepts.
     #[must_use]
-    pub fn new(auth: Arc<dyn Auth>) -> Self {
-        Self { auth }
+    pub fn new(listen: SocketAddr, auth: Arc<dyn Auth>) -> Self {
+        Self { listen, auth }
     }
 
-    /// `service` behind the authentication: a caller without a bearer token `auth` accepts gets
-    /// a 401 and never reaches it.
-    pub fn router<S>(&self, service: S) -> Router
-    where
-        S: Service<Request<Body>, Response = Response, Error = Infallible>
-            + Clone
-            + Send
-            + Sync
-            + 'static,
-        S::Future: Send + 'static,
-    {
-        Router::new()
-            .fallback_service(service)
+    /// The `endpoints` together, behind the authentication: a caller without a bearer token
+    /// `auth` accepts gets a 401 and never reaches them. Two endpoints must not declare the same
+    /// route.
+    pub fn router(&self, endpoints: Vec<Router>) -> Router {
+        endpoints
+            .into_iter()
+            .fold(Router::new(), Router::merge)
             .layer(middleware::from_fn_with_state(
                 Arc::clone(&self.auth),
                 authenticate,
             ))
     }
+}
 
-    /// Serve `service`, behind the authentication, on `listener` until `shutdown` resolves.
-    ///
-    /// # Errors
-    /// [`HttpError::Serve`] when the server fails.
-    pub async fn serve<S>(
-        &self,
-        listener: tokio::net::TcpListener,
-        service: S,
-        shutdown: impl Future<Output = ()> + Send + 'static,
-    ) -> Result<(), HttpError>
-    where
-        S: Service<Request<Body>, Response = Response, Error = Infallible>
-            + Clone
-            + Send
-            + Sync
-            + 'static,
-        S::Future: Send + 'static,
-    {
-        axum::serve(listener, self.router(service))
-            .with_graceful_shutdown(shutdown)
+impl Transport for Http {
+    type Endpoint = Router;
+    type Error = HttpError;
+
+    fn name(&self) -> &'static str {
+        "http"
+    }
+
+    async fn serve(
+        self,
+        endpoints: Vec<Router>,
+        cancel: CancellationToken,
+    ) -> Result<(), HttpError> {
+        let listener = tokio::net::TcpListener::bind(self.listen)
+            .await
+            .map_err(|source| HttpError::Listen {
+                listen: self.listen,
+                source,
+            })?;
+        tracing::info!(listen = %self.listen, "serving HTTP");
+        axum::serve(listener, self.router(endpoints))
+            .with_graceful_shutdown(cancel.cancelled_owned())
             .await
             .map_err(HttpError::Serve)
     }

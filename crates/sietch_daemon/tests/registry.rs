@@ -1,120 +1,165 @@
-//! The registry, driven with in-memory fake services: lifecycle order, failure isolation and the
-//! health it reports.
+//! The registry, driven with in-memory fake services and transports: start order, readiness,
+//! failure isolation and the health it keeps.
 
 use std::{
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
-use futures::future::{self, BoxFuture, FutureExt as _};
 use sietch_daemon::{
-    Health, HealthPolicy, HealthReport, Registry, Service, ServiceError, Shutdown, Status,
+    Health, HealthReport, HealthView, Registry, Service, ServiceError, ServiceHealth, Status,
+    SupervisionPolicy, Supervisor,
 };
+use sietch_transport::Transport;
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
-const POLICY: HealthPolicy = HealthPolicy {
-    interval: Duration::from_secs(1),
-    timeout: Duration::from_millis(100),
+const POLICY: SupervisionPolicy = SupervisionPolicy {
+    heartbeat: Duration::from_secs(1),
+    stale_after: Duration::from_secs(3),
+    ready_timeout: Duration::from_secs(10),
 };
 
-/// What a fake service does.
+/// What a fake service does once it runs.
 #[derive(Debug, Clone, Copy)]
 enum Behaviour {
-    /// Runs until shutdown, and answers its health with `Up`.
+    /// Ready at once, then Up until cancelled.
     Up,
-    /// Runs until shutdown, and answers its health with `Degraded`.
+    /// Ready only after two seconds, then Up until cancelled.
+    SlowToStart,
+    /// Ready at once, then Degraded until cancelled.
     Degraded,
-    /// Runs until shutdown, and answers its health with `Down`.
-    Down,
-    /// Runs until shutdown, and never answers its health.
+    /// Says it could not get ready, then waits to be cancelled.
+    NotReady,
+    /// Ready at once, then never reports again.
     Silent,
     /// Panics as soon as it runs.
     Panics,
     /// Ends with an error as soon as it runs.
     Fails,
-    /// Panics when asked to run, before it returns its run.
-    PanicsOnCall,
-    /// Runs until shutdown, and panics when asked for its health.
-    PanicsOnHealth,
 }
 
 #[derive(Debug, thiserror::Error)]
 #[error("the disk is full")]
 struct DiskFull;
 
-/// The events the fake services saw, in order.
+/// What the fakes saw, in order.
 type Log = Arc<Mutex<Vec<String>>>;
 
-#[derive(Debug)]
+fn record(log: &Log, event: String) {
+    log.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(event);
+}
+
 struct Fake {
     name: &'static str,
     behaviour: Behaviour,
     log: Log,
 }
 
-impl Fake {
-    fn record(&self, event: &str) {
-        self.log
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(format!("{event} {}", self.name));
-    }
-}
-
 impl Service for Fake {
+    type Transport = ();
+
     fn name(&self) -> &'static str {
         self.name
     }
 
-    fn run(&self, shutdown: Shutdown) -> BoxFuture<'_, Result<(), ServiceError>> {
-        if matches!(self.behaviour, Behaviour::PanicsOnCall) {
-            std::panic::resume_unwind(Box::new(format!("the fake {} panicked", self.name)))
-        }
-        async move {
-            self.record("start");
-            match self.behaviour {
-                Behaviour::Panics => {
-                    std::panic::resume_unwind(Box::new(format!("the fake {} panicked", self.name)))
-                }
-                Behaviour::Fails => return Err(ServiceError::new(DiskFull)),
-                Behaviour::Up
-                | Behaviour::Degraded
-                | Behaviour::Down
-                | Behaviour::Silent
-                | Behaviour::PanicsOnCall
-                | Behaviour::PanicsOnHealth => {}
-            }
-            shutdown.requested().await;
-            self.record("stop");
-            Ok(())
-        }
-        .boxed()
-    }
+    fn endpoint(&self) {}
 
-    fn health(&self) -> BoxFuture<'_, Health> {
+    async fn run(
+        &self,
+        supervisor: Supervisor,
+        cancel: CancellationToken,
+    ) -> Result<(), ServiceError> {
+        record(&self.log, format!("start {}", self.name));
         match self.behaviour {
-            Behaviour::Degraded => future::ready(Health::degraded("slow disk")).boxed(),
-            Behaviour::Down => future::ready(Health::down("no disk")).boxed(),
-            Behaviour::Silent => future::pending().boxed(),
-            Behaviour::PanicsOnHealth => {
+            Behaviour::Up => {
+                supervisor.ready();
+                supervisor.report_until(&Health::up(), &cancel).await;
+            }
+            Behaviour::SlowToStart => {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                record(&self.log, format!("ready {}", self.name));
+                supervisor.ready();
+                supervisor.report_until(&Health::up(), &cancel).await;
+            }
+            Behaviour::Degraded => {
+                supervisor.ready();
+                supervisor
+                    .report_until(&Health::degraded("slow disk"), &cancel)
+                    .await;
+            }
+            Behaviour::NotReady => {
+                supervisor.not_ready("no disk");
+                cancel.cancelled().await;
+            }
+            Behaviour::Silent => {
+                supervisor.ready();
+                cancel.cancelled().await;
+            }
+            Behaviour::Panics => {
                 std::panic::resume_unwind(Box::new(format!("the fake {} panicked", self.name)))
             }
-            Behaviour::Up | Behaviour::Panics | Behaviour::Fails | Behaviour::PanicsOnCall => {
-                future::ready(Health::up()).boxed()
-            }
+            Behaviour::Fails => return Err(ServiceError::new(DiskFull)),
         }
+        record(&self.log, format!("stop {}", self.name));
+        Ok(())
     }
 }
 
-/// A registry with one fake service per `(name, behaviour)`, run until the returned sender fires.
+/// A transport that records the endpoints it was handed, and then serves or fails.
+struct Recording {
+    log: Log,
+    fails: bool,
+}
+
+impl Transport for Recording {
+    type Endpoint = &'static str;
+    type Error = DiskFull;
+
+    fn name(&self) -> &'static str {
+        "recording"
+    }
+
+    async fn serve(
+        self,
+        endpoints: Vec<&'static str>,
+        cancel: CancellationToken,
+    ) -> Result<(), DiskFull> {
+        record(&self.log, format!("serve {}", endpoints.join(", ")));
+        if self.fails {
+            return Err(DiskFull);
+        }
+        cancel.cancelled().await;
+        Ok(())
+    }
+}
+
+/// A service reached through [`Recording`]; its endpoint is its name.
+struct Reached(&'static str);
+
+impl Service for Reached {
+    type Transport = Recording;
+
+    fn name(&self) -> &'static str {
+        self.0
+    }
+
+    fn endpoint(&self) -> &'static str {
+        self.0
+    }
+}
+
+/// A registry running until [`Running::stop`].
 struct Running {
     log: Log,
     stop: oneshot::Sender<()>,
     registry: tokio::task::JoinHandle<()>,
-    health: sietch_daemon::HealthView,
+    health: HealthView,
 }
 
-fn run(services: &[(&'static str, Behaviour)]) -> Running {
+fn run(services: &[(&'static str, Behaviour)]) -> anyhow::Result<Running> {
     let log = Log::default();
     let mut registry = Registry::new(POLICY);
     for &(name, behaviour) in services {
@@ -122,8 +167,12 @@ fn run(services: &[(&'static str, Behaviour)]) -> Running {
             name,
             behaviour,
             log: Arc::clone(&log),
-        });
+        })?;
     }
+    Ok(start(registry, log))
+}
+
+fn start(registry: Registry, log: Log) -> Running {
     let health = registry.health();
     let (stop, stopped) = oneshot::channel();
     let registry = tokio::spawn(registry.run(async {
@@ -146,9 +195,9 @@ impl Running {
     }
 }
 
-/// Let the registry start its services and check their health at least once.
+/// Let the registry start its services and read their health a few times.
 async fn settle() {
-    tokio::time::sleep(POLICY.interval * 2).await;
+    tokio::time::sleep(POLICY.heartbeat * 5).await;
 }
 
 fn health_of<'a>(report: &'a HealthReport, name: &str) -> Option<&'a Health> {
@@ -156,21 +205,23 @@ fn health_of<'a>(report: &'a HealthReport, name: &str) -> Option<&'a Health> {
         .services()
         .iter()
         .find(|service| service.name() == name)
-        .map(sietch_daemon::ServiceHealth::health)
+        .map(ServiceHealth::health)
 }
 
 #[tokio::test(start_paused = true)]
-async fn starts_in_registration_order_and_stops_in_reverse() -> anyhow::Result<()> {
+async fn starts_each_service_once_the_one_before_is_ready_and_stops_in_reverse()
+-> anyhow::Result<()> {
     let running = run(&[
-        ("first", Behaviour::Up),
+        ("first", Behaviour::SlowToStart),
         ("second", Behaviour::Up),
         ("third", Behaviour::Up),
-    ]);
+    ])?;
     settle().await;
     assert_eq!(
         running.stop().await?,
         [
             "start first",
+            "ready first",
             "start second",
             "start third",
             "stop third",
@@ -182,12 +233,12 @@ async fn starts_in_registration_order_and_stops_in_reverse() -> anyhow::Result<(
 }
 
 #[tokio::test(start_paused = true)]
-async fn reports_each_service_as_it_answers() -> anyhow::Result<()> {
+async fn keeps_what_each_service_reports() -> anyhow::Result<()> {
     let running = run(&[
         ("up", Behaviour::Up),
         ("degraded", Behaviour::Degraded),
-        ("down", Behaviour::Down),
-    ]);
+        ("not ready", Behaviour::NotReady),
+    ])?;
     settle().await;
     let report = running.health.current();
     assert_eq!(health_of(&report, "up"), Some(&Health::up()));
@@ -195,15 +246,18 @@ async fn reports_each_service_as_it_answers() -> anyhow::Result<()> {
         health_of(&report, "degraded"),
         Some(&Health::degraded("slow disk"))
     );
-    assert_eq!(health_of(&report, "down"), Some(&Health::down("no disk")));
+    assert_eq!(
+        health_of(&report, "not ready"),
+        Some(&Health::down("not ready: no disk"))
+    );
     assert_eq!(report.status(), Status::Down);
     running.stop().await?;
     Ok(())
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_service_that_never_answers_is_down() -> anyhow::Result<()> {
-    let running = run(&[("silent", Behaviour::Silent), ("up", Behaviour::Up)]);
+async fn a_service_that_goes_silent_is_down() -> anyhow::Result<()> {
+    let running = run(&[("silent", Behaviour::Silent), ("up", Behaviour::Up)])?;
     settle().await;
     let report = running.health.current();
     assert_eq!(
@@ -222,7 +276,7 @@ async fn a_service_that_panics_or_fails_is_down_and_the_others_keep_running() ->
         ("panics", Behaviour::Panics),
         ("fails", Behaviour::Fails),
         ("up", Behaviour::Up),
-    ]);
+    ])?;
     settle().await;
     let report = running.health.current();
     assert_eq!(
@@ -241,8 +295,8 @@ async fn a_service_that_panics_or_fails_is_down_and_the_others_keep_running() ->
 
 #[tokio::test(start_paused = true)]
 async fn the_aggregate_is_the_worst_answer() -> anyhow::Result<()> {
-    let all_up = run(&[("a", Behaviour::Up), ("b", Behaviour::Up)]);
-    let one_degraded = run(&[("a", Behaviour::Up), ("b", Behaviour::Degraded)]);
+    let all_up = run(&[("a", Behaviour::Up), ("b", Behaviour::Up)])?;
+    let one_degraded = run(&[("a", Behaviour::Up), ("b", Behaviour::Degraded)])?;
     settle().await;
     assert_eq!(all_up.health.current().status(), Status::Up);
     assert_eq!(one_degraded.health.current().status(), Status::Degraded);
@@ -252,32 +306,46 @@ async fn the_aggregate_is_the_worst_answer() -> anyhow::Result<()> {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_service_that_panics_when_asked_to_run_is_down() -> anyhow::Result<()> {
-    let running = run(&[("panics", Behaviour::PanicsOnCall), ("up", Behaviour::Up)]);
+async fn a_transport_serves_the_endpoints_of_the_services_that_chose_it() -> anyhow::Result<()> {
+    let log = Log::default();
+    let mut registry = Registry::new(POLICY);
+    registry.serve(Recording {
+        log: Arc::clone(&log),
+        fails: false,
+    });
+    registry.register(Reached("a"))?;
+    registry.register(Reached("b"))?;
+    let running = start(registry, log);
     settle().await;
     let report = running.health.current();
-    assert_eq!(
-        health_of(&report, "panics"),
-        Some(&Health::down("panicked: the fake panics panicked"))
-    );
-    assert_eq!(health_of(&report, "up"), Some(&Health::up()));
-    running.stop().await?;
+    assert_eq!(health_of(&report, "recording"), Some(&Health::up()));
+    assert_eq!(running.stop().await?, ["serve a, b"]);
     Ok(())
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_health_check_that_panics_is_down_and_the_registry_keeps_going() -> anyhow::Result<()> {
-    let running = run(&[("panics", Behaviour::PanicsOnHealth), ("up", Behaviour::Up)]);
+async fn a_transport_that_fails_is_down_and_the_services_keep_running() -> anyhow::Result<()> {
+    let log = Log::default();
+    let mut registry = Registry::new(POLICY);
+    registry.serve(Recording {
+        log: Arc::clone(&log),
+        fails: true,
+    });
+    registry.register(Reached("a"))?;
+    let running = start(registry, log);
     settle().await;
     let report = running.health.current();
     assert_eq!(
-        health_of(&report, "panics"),
-        Some(&Health::down(
-            "health check panicked: the fake panics panicked"
-        ))
+        health_of(&report, "recording"),
+        Some(&Health::down("failed: the disk is full"))
     );
-    assert_eq!(health_of(&report, "up"), Some(&Health::up()));
-    let log = running.stop().await?;
-    assert!(log.contains(&"stop up".to_owned()), "{log:?}");
+    assert_eq!(health_of(&report, "a"), Some(&Health::up()));
+    running.stop().await?;
     Ok(())
+}
+
+#[test]
+fn a_service_whose_transport_is_not_served_is_refused() {
+    let mut registry = Registry::new(POLICY);
+    assert!(registry.register(Reached("a")).is_err());
 }

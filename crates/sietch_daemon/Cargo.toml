@@ -18,6 +18,7 @@ sietch_common = { workspace = true }
 sietch_transport = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["fs", "macros", "net", "rt", "sync", "time"] }
+tokio-util = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 my-workspace-hack.workspace = true
