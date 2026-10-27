@@ -55,7 +55,7 @@ _Evitar_: conversa (é o registro, não a unidade de trabalho)
 O que uma sessão existe para cumprir. O agente propõe que foi cumprido; quem abriu a sessão confirma.
 
 **Perfil**:
-A definição de agente, guardada no catálogo, que quem abre uma sessão declara; ela diz que capacidades a sessão tem.
+Uma definição de agente guardada no catálogo, que diz que capacidades e instruções valem. Com um agente, é o perfil da sessão; sem identidade, define um subagente.
 
 **Capacidade**:
 Uma ferramenta, skill ou subagente que um agente pode usar.
