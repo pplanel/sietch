@@ -1,0 +1,27 @@
+# Changelog
+
+All notable changes to this workspace will be documented in this file.
+
+## [0.1.1] - 2026-10-27
+
+### Bug Fixes
+
+- **(flake)** Nextest dont fail if there's no test in workspace ([`8d1248d`](https://github.com/org/repo/commit/8d1248db7a3e133dbe49c20a49fc3c753ddc1075))
+- My-workspace-hack wrong version ([`b25ce0a`](https://github.com/org/repo/commit/b25ce0ae30ea9749e6b4843f9f919bc330f630b9))
+- Cargo lock ([`db1e808`](https://github.com/org/repo/commit/db1e808188a843198d4d84ebd26f1914714627b5))
+
+### Documentation
+
+- Desenho: principal único, failover por lease e mandato, catálogo à parte, três storages ([`f634af7`](https://github.com/org/repo/commit/f634af7107f6b3d78ff99c67cb204d04d70348ce))
+- Desenho: agent.md como perfil e subagente; failover sem repetir tools; prioridade fixa ([`b490ade`](https://github.com/org/repo/commit/b490adeb9c231393af050de61200e5ddeb8ab0f9))
+- Spec do corpo v1 (ready-for-agent) ([`f462110`](https://github.com/org/repo/commit/f462110a9e61934a497db94a925ec86a1ed52580))
+- Tickets do corpo v1 (01–16) ([`6e3e291`](https://github.com/org/repo/commit/6e3e291f8f71000b1b4ee462c5ffdc4db2a98063))
+- All updated ([`c79324f`](https://github.com/org/repo/commit/c79324f851867db97f68b6aec8f45dbc324028f0))
+
+## [0.1.0] - 2026-10-27
+
+### Documentation
+
+- Desenho do corpo: glossário, ADRs 0001-0007 e arquitetura com fluxos ([`429232a`](https://github.com/org/repo/commit/429232a453f96dd3ab1b4ba38aec40c4dd6ee7de))
+
+
