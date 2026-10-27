@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 (Free agent query).
 
-**Status:** ready-for-agent once ADR 0011 is accepted.
+**Status:** ready-for-agent
 
 **Conventions:** follow the "Working on a ticket" section of `CLAUDE.md` and `CONVENTIONS.md`. A new crate or a new dependency only with Pedro's ok (skill `add-dependency`; a new crate follows §17). Gate: `just check` green.
 

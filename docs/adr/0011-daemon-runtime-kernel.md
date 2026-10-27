@@ -1,6 +1,6 @@
 # The daemon is a runtime kernel; the services register in it
 
-Status: proposed (2026-10-27, for Pedro's review); supersedes ADR 0010.
+Status: accepted (2026-10-27, PR #8); supersedes ADR 0010.
 
 The daemon is a single long-lived executable that receives its configuration, starts the logging and runs the **services** registered in it. A service enters the registry by implementing the `Service` trait, and the configuration (or Pedro) decides what is registered; there is no discovery. The daemon starts the services in the order they registered and stops them in reverse. Every service answers `health()`, and a task of the daemon keeps polling the registry for it. Every daemon runs every service, whatever its role; each service reads the role to decide whether it acts. The only thing outside the daemon is LeaseD. The CLI is only the CLI: it parses arguments and calls the daemon.
 
