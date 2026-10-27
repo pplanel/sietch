@@ -156,6 +156,7 @@
                 (craneLib.fileset.commonCargoSources ./crates/sietch_observability)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_secrets)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_state)
+                (craneLib.fileset.commonCargoSources ./crates/sietch_tools)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_storage)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_transport)
                 (craneLib.fileset.commonCargoSources ./crates/test_support)

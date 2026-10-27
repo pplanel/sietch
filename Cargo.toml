@@ -50,6 +50,7 @@ sietch_observability = { path = "crates/sietch_observability" }
 sietch_secrets = { path = "crates/sietch_secrets" }
 sietch_state = { path = "crates/sietch_state" }
 sietch_storage = { path = "crates/sietch_storage" }
+sietch_tools = { path = "crates/sietch_tools" }
 sietch_transport = { path = "crates/sietch_transport" }
 test_support = { path = "crates/test_support" }
 
