@@ -106,6 +106,9 @@
 
           nativeBuildInputs = with pkgs; [
             pkg-config
+            # Local servers the storage backends' tests run against (no other network).
+            valkey
+            nats-server
           ];
         };
 
@@ -243,6 +246,8 @@
           SIETCH_NIGHTLY_BIN = "${rustNightlyToolchain}/bin";
 
           packages = with pkgs; [
+            valkey
+            nats-server
             sd
             just
             cargo-edit

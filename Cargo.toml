@@ -55,6 +55,8 @@ test_support = { path = "crates/test_support" }
 age = "0.12.1"
 # Bin plumbing only (main, setup).
 anyhow = "1.0.104"
+# The NATS storage backend (JetStream KV), inside sietch_storage only; the arbiter of ADR 0009.
+async-nats = "0.51.0"
 # HTTP API for clients, SSE streaming.
 axum = "0.8.9"
 # `TypedHeader<Authorization<Bearer>>`: the API reads the bearer token as a typed header.
@@ -70,6 +72,8 @@ futures = "0.3.34"
 rig-core = { version = "0.44.0", features = ["reqwest"] }
 # API token and Anthropic key never reach `Debug` or logs.
 secrecy = "0.10.3"
+# The Valkey storage backend (key-value), inside sietch_storage only; Valkey speaks the Redis protocol.
+redis = { version = "1.8.0", default-features = false, features = ["tokio-comp"] }
 # Wire formats, config file and the local JSONL logs.
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

@@ -8,7 +8,10 @@ license.workspace = true
 publish = false
 
 [dependencies]
+async-nats = { workspace = true }
 duckdb = { workspace = true }
+futures = { workspace = true }
+redis = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt"] }
 my-workspace-hack.workspace = true
@@ -16,6 +19,7 @@ my-workspace-hack.workspace = true
 [dev-dependencies]
 anyhow = { workspace = true }
 tempfile = { workspace = true }
+test_support = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]

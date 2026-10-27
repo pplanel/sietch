@@ -4,6 +4,10 @@
 
 mod backend;
 mod duckdb;
+mod nats;
+mod valkey;
 
 pub use backend::{StorageBackend, StorageError};
 pub use duckdb::{DuckDb, DuckDbConnection, Row, SqlValue, UnsupportedType};
+pub use nats::{Change, Nats, NatsConnection, NatsKv};
+pub use valkey::{Valkey, ValkeyConnection};
