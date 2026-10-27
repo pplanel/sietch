@@ -92,7 +92,7 @@ flowchart LR
 
 | Module | Responsibility | Boundary (trait) | Source |
 |---|---|---|---|
-| Daemon kernel | Receives the config, starts the logging, runs the services registered in it (start in order, stop in reverse) and polls their health. Depends on no transport and no agent. | `Service` | ADR 0010 |
+| Daemon kernel | Receives the config, starts the logging, runs the services registered in it (start in order, stop in reverse) and polls their health. The services are its modules (session, observability and so on). Never depends on a transport, and at first on no agent. | `Service` | ADR 0010 |
 | Transports | Modules of `sietch_transport`, each itself a service: HTTP with SSE for clients first, a local socket and others later. A transport mounts a `tower::Service` (axum, tonic and others), authenticates it and holds no logic. gRPC between daemons is a separate channel: the principal commands a proxy's local system with it. | — | [D] 21, 24; ADR 0010 |
 | Authentication | Who may call the API. | `Auth` | [D] 29 |
 | Role | A value (principal or proxy), read from the lease service's view; the services route by it. It has no logic of its own: the lease, the mandate and the promotion from proxy to principal belong to the lease service, and every write to the state store carries the mandate (fencing). | lease-service client | [D] 55, 56, 60; ADR 0009 |
