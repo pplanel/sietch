@@ -9,10 +9,10 @@ use sietch_model::{
     AssistantTurn, CallReport, Message, ModelError, ModelEvent, ModelProvider, ModelRequest,
     ModelStream, ToolCall, ToolResult,
 };
-use sietch_observability::{Observability, ObservabilityError};
+use sietch_observability::{CallRecord, Cost, Observability, ObservabilityError};
 use sietch_tools::Tools;
 
-use crate::{Diary, Hook, Verdict, middleware::guard};
+use crate::{Diary, Hook, Setting, Verdict, middleware::guard};
 
 /// The most model calls one answer may take; a loop of tools past it is cut.
 const MAX_TURNS: usize = 32;
@@ -56,6 +56,16 @@ pub enum AnswerEvent {
     Text(String),
     /// A fragment of the summarized reasoning.
     Reasoning(String),
+    /// A model call ended: what it cost and the reasoning it summarized.
+    Call {
+        /// Its cost.
+        cost: Cost,
+        /// Its summarized reasoning.
+        reasoning: String,
+    },
+    /// The whole conversation as it stands after the answer, ready to continue; just before
+    /// [`Self::Done`].
+    Conversation(Vec<Message>),
     /// The agent used a tool, or was refused one.
     Tool {
         /// The tool.
@@ -190,13 +200,32 @@ impl FreeAgent {
     /// agent's key; nothing is then written and the model is not called.
     /// [`AgentError::History`] when the query cannot be written to history; the model is then
     /// not called. Later failures arrive in the answer, as its last item.
-    #[tracing::instrument(skip_all, fields(query_id, %agent))]
     pub async fn query(&self, agent: AgentId, query: Query) -> Result<Answer, AgentError> {
+        self.query_in(agent, query, Setting::default()).await
+    }
+
+    /// Ask `agent` the `query` in `setting`: after its conversation, with its note in the prefix,
+    /// for its project, with its tools. As [`Self::query`] otherwise.
+    ///
+    /// # Errors
+    /// As [`Self::query`].
+    #[tracing::instrument(skip_all, fields(query_id, %agent))]
+    pub async fn query_in(
+        &self,
+        agent: AgentId,
+        query: Query,
+        setting: Setting,
+    ) -> Result<Answer, AgentError> {
         let id = QueryId::random();
         tracing::Span::current().record("query_id", tracing::field::display(id));
         let mut request = self
             .context
-            .assemble(agent, query.text())
+            .continue_with(
+                agent,
+                &setting.conversation,
+                query.text(),
+                setting.note.as_deref(),
+            )
             .await
             .map_err(AgentError::Context)?;
         let mut specs = Vec::new();
@@ -205,6 +234,9 @@ impl FreeAgent {
         }
         if self.diary.is_some() {
             specs.extend(Diary::specs());
+        }
+        if let Some(tools) = &setting.tools {
+            specs.extend(tools.specs());
         }
         if !specs.is_empty() {
             request = request.with_tools(specs);
@@ -226,6 +258,7 @@ impl FreeAgent {
             id,
             agent,
             free_agent: self.clone(),
+            setting: Arc::new(setting),
             request,
             reply,
             turn: AssistantTurn::default(),
@@ -254,19 +287,24 @@ impl FreeAgent {
         &self,
         agent: AgentId,
         query: QueryId,
+        setting: &Setting,
         report: CallReport,
-    ) -> Result<(), ObservabilityError> {
+    ) -> Result<CallRecord, ObservabilityError> {
         for hook in &self.hooks {
             hook.after_turn(agent, &report).await;
         }
         self.observability
-            .record(agent, query, self.clock.now(), report)
+            .record(agent, query, setting.session, self.clock.now(), report)
             .await
-            .map(drop)
     }
 
     /// Run `call` through the hooks and the tools: the result for the model and how it went.
-    async fn use_tool(&self, agent: AgentId, call: &ToolCall) -> (ToolResult, ToolOutcome) {
+    async fn use_tool(
+        &self,
+        agent: AgentId,
+        call: &ToolCall,
+        setting: &Setting,
+    ) -> (ToolResult, ToolOutcome) {
         let mut refusal = None;
         let mut prepared = None;
         if let Some(tools) = self
@@ -274,7 +312,15 @@ impl FreeAgent {
             .as_ref()
             .filter(|_| Tools::is_base_tool(&call.name))
         {
-            match guard(tools, self.approvals.as_ref(), agent, call).await {
+            match guard(
+                tools,
+                self.approvals.as_ref(),
+                agent,
+                call,
+                setting.project.as_deref(),
+            )
+            .await
+            {
                 Ok(ready) => prepared = Some(ready),
                 Err(reason) => refusal = Some(reason),
             }
@@ -286,20 +332,31 @@ impl FreeAgent {
             }
         }
         let diary = self.diary.as_ref().filter(|_| Diary::handles(&call.name));
-        let (result, outcome) = match (refusal, prepared, diary, &self.tools) {
+        let own = setting
+            .tools
+            .as_ref()
+            .filter(|tools| tools.handles(&call.name));
+        let (result, outcome) = match (refusal, prepared, diary, own) {
             (Some(reason), ..) => (refused(call, reason.clone()), ToolOutcome::Refused(reason)),
-            (None, Some(prepared), _, Some(tools)) => ran(tools.run_prepared(prepared).await),
+            (None, Some(prepared), ..) => match &self.tools {
+                Some(tools) => ran(tools.run_prepared(prepared).await),
+                None => unreachable_tool(call),
+            },
             (None, None, Some(diary), _) => ran(diary.run(agent, call).await),
-            (None, ..) => {
-                let reason = format!("this agent has no tool named {}", call.name);
-                (refused(call, reason.clone()), ToolOutcome::Refused(reason))
-            }
+            (None, None, None, Some(tools)) => ran(tools.run(agent, call).await),
+            (None, None, None, None) => unreachable_tool(call),
         };
         for hook in &self.hooks {
             hook.after_tool(agent, call, &result).await;
         }
         (result, outcome)
     }
+}
+
+/// A call to a tool this agent does not have.
+fn unreachable_tool(call: &ToolCall) -> (ToolResult, ToolOutcome) {
+    let reason = format!("this agent has no tool named {}", call.name);
+    (refused(call, reason.clone()), ToolOutcome::Refused(reason))
 }
 
 /// A result that ran, with its outcome.
@@ -326,6 +383,8 @@ struct Answering {
     id: QueryId,
     agent: AgentId,
     free_agent: FreeAgent,
+    /// Where the turn runs.
+    setting: Arc<Setting>,
     /// The last request sent; the next one extends it.
     request: ModelRequest,
     reply: ModelStream,
@@ -339,61 +398,116 @@ struct Answering {
     text: String,
 }
 
-fn answer(answering: Answering) -> Answer {
-    stream::unfold(Some(answering), |state| async move {
-        let mut answering = state?;
-        loop {
-            if let Some(event) = answering.pending.pop_front() {
-                return Some((Ok(event), Some(answering)));
-            }
-            let item = match answering.reply.next().await {
-                Some(Ok(ModelEvent::Text(text))) => {
-                    // The text of a later call starts a new paragraph of the whole answer.
-                    if answering.turn.text.is_empty() && !answering.text.is_empty() {
-                        answering.text.push_str("\n\n");
-                    }
-                    answering.text.push_str(&text);
-                    answering.turn.text.push_str(&text);
-                    return Some((Ok(AnswerEvent::Text(text)), Some(answering)));
-                }
-                Some(Ok(ModelEvent::Reasoning(text))) => {
-                    return Some((Ok(AnswerEvent::Reasoning(text)), Some(answering)));
-                }
-                Some(Ok(ModelEvent::ToolCall(call))) => {
-                    answering.turn.tool_calls.push(call);
-                    continue;
-                }
-                Some(Ok(ModelEvent::Native(native))) => {
-                    answering.turn.native = Some(native);
-                    continue;
-                }
-                Some(Ok(ModelEvent::Finished(report))) => {
-                    if answering.turn.tool_calls.is_empty() {
-                        answering.finish(report).await
-                    } else {
-                        match answering.use_tools(report).await {
-                            Ok(next) => {
-                                answering = next;
-                                continue;
-                            }
-                            Err(error) => Err(error),
-                        }
-                    }
-                }
-                Some(Err(error)) => Err(answering.fail(AgentError::Model(error)).await),
-                None => Err(answering.fail(AgentError::Unfinished).await),
-            };
-            return Some((item.map(|()| AnswerEvent::Done), None));
+/// Why an answer broke off, with the events that were ready before it did: they are handed out
+/// first, so nothing that was recorded (such as a call's cost) goes unreported.
+struct Failure {
+    error: Box<AgentError>,
+    pending: VecDeque<AnswerEvent>,
+}
+
+impl Failure {
+    /// The next item to hand out: a ready event, or at last the error.
+    fn next(mut self) -> (Result<AnswerEvent, AgentError>, Option<Flow>) {
+        match self.pending.pop_front() {
+            Some(event) => (Ok(event), Some(Flow::Failed(self))),
+            None => (Err(*self.error), None),
         }
-    })
+    }
+}
+
+/// Where the answer's stream is.
+enum Flow {
+    Answering(Box<Answering>),
+    /// It broke off: the events that were ready, then the error.
+    Failed(Failure),
+}
+
+fn answer(answering: Answering) -> Answer {
+    stream::unfold(
+        Some(Flow::Answering(Box::new(answering))),
+        |state| async move {
+            let mut answering = match state? {
+                Flow::Answering(answering) => *answering,
+                Flow::Failed(failure) => return Some(failure.next()),
+            };
+            loop {
+                if let Some(event) = answering.pending.pop_front() {
+                    // `Done` is the last event: nothing follows it.
+                    let next = (event != AnswerEvent::Done)
+                        .then_some(Flow::Answering(Box::new(answering)));
+                    return Some((Ok(event), next));
+                }
+                let item: Result<std::convert::Infallible, Failure> =
+                    match answering.reply.next().await {
+                        Some(Ok(ModelEvent::Text(text))) => {
+                            // The text of a later call starts a new paragraph of the whole answer.
+                            if answering.turn.text.is_empty() && !answering.text.is_empty() {
+                                answering.text.push_str("\n\n");
+                            }
+                            answering.text.push_str(&text);
+                            answering.turn.text.push_str(&text);
+                            return Some((
+                                Ok(AnswerEvent::Text(text)),
+                                Some(Flow::Answering(Box::new(answering))),
+                            ));
+                        }
+                        Some(Ok(ModelEvent::Reasoning(text))) => {
+                            return Some((
+                                Ok(AnswerEvent::Reasoning(text)),
+                                Some(Flow::Answering(Box::new(answering))),
+                            ));
+                        }
+                        Some(Ok(ModelEvent::ToolCall(call))) => {
+                            answering.turn.tool_calls.push(call);
+                            continue;
+                        }
+                        Some(Ok(ModelEvent::Native(native))) => {
+                            answering.turn.native = Some(native);
+                            continue;
+                        }
+                        Some(Ok(ModelEvent::Finished(report))) => {
+                            if answering.turn.tool_calls.is_empty() {
+                                match answering.finish(report).await {
+                                    Ok(finished) => {
+                                        answering = finished;
+                                        continue;
+                                    }
+                                    Err(error) => Err(error),
+                                }
+                            } else {
+                                match answering.use_tools(report).await {
+                                    Ok(next) => {
+                                        answering = next;
+                                        continue;
+                                    }
+                                    Err(error) => Err(error),
+                                }
+                            }
+                        }
+                        Some(Err(error)) => Err(answering.fail(AgentError::Model(error)).await),
+                        None => Err(answering.fail(AgentError::Unfinished).await),
+                    };
+                let Err(failure) = item;
+                return Some(failure.next());
+            }
+        },
+    )
     .boxed()
 }
 
 impl Answering {
     /// Record the call, run the turn's tool calls, and open the next call with their results.
-    async fn use_tools(mut self, report: CallReport) -> Result<Self, AgentError> {
-        if let Err(error) = self.free_agent.record(self.agent, self.id, report).await {
-            return Err(self.fail(AgentError::Observability(error)).await);
+    async fn use_tools(mut self, report: CallReport) -> Result<Self, Failure> {
+        match self
+            .free_agent
+            .record(self.agent, self.id, &self.setting, report)
+            .await
+        {
+            Ok(record) => self.pending.push_back(AnswerEvent::Call {
+                cost: record.cost,
+                reasoning: record.reasoning,
+            }),
+            Err(error) => return Err(self.fail(AgentError::Observability(error)).await),
         }
         if self.calls >= MAX_TURNS {
             return Err(self.fail(AgentError::TooManyTurns).await);
@@ -402,7 +516,10 @@ impl Answering {
         let mut results = Vec::new();
         // In order: a later call may depend on an earlier one, such as a read after a write.
         for call in &turn.tool_calls {
-            let (result, outcome) = self.free_agent.use_tool(self.agent, call).await;
+            let (result, outcome) = self
+                .free_agent
+                .use_tool(self.agent, call, &self.setting)
+                .await;
             let used = HistoryEvent::UsedTool {
                 name: call.name.clone(),
                 input: call.input.clone(),
@@ -431,40 +548,70 @@ impl Answering {
         Ok(self)
     }
 
-    /// Record the whole answer in history and the last call in the ledger, attempting both.
-    async fn finish(self, report: CallReport) -> Result<(), AgentError> {
-        let Self {
-            id,
-            agent,
-            free_agent,
-            text,
-            ..
-        } = self;
-        let answered = free_agent
-            .write(agent, id, HistoryEvent::Answered { text })
+    /// Record the whole answer in history and the last call in the ledger, attempting both;
+    /// then the last events: the call, the whole conversation, and done.
+    async fn finish(mut self, report: CallReport) -> Result<Self, Failure> {
+        let answered = self
+            .free_agent
+            .write(
+                self.agent,
+                self.id,
+                HistoryEvent::Answered {
+                    text: self.text.clone(),
+                },
+            )
             .await
             .map_err(AgentError::History);
-        let recorded = free_agent
-            .record(agent, id, report)
+        let recorded = self
+            .free_agent
+            .record(self.agent, self.id, &self.setting, report)
             .await
             .map_err(AgentError::Observability);
-        match (answered, recorded) {
+        let record = match (answered, recorded) {
             (Err(history), Err(ledger)) => {
                 tracing::error!(error = %error_chain(&ledger), "could not record the model call");
-                Err(history)
+                return Err(self.broke_off(history));
             }
-            (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
-            (Ok(()), Ok(())) => Ok(()),
+            (Err(error), Ok(record)) => {
+                // The call is in the ledger: report it before the error.
+                self.pending.push_back(AnswerEvent::Call {
+                    cost: record.cost,
+                    reasoning: record.reasoning,
+                });
+                return Err(self.broke_off(error));
+            }
+            (Ok(()), Err(error)) => return Err(self.broke_off(error)),
+            (Ok(()), Ok(record)) => record,
+        };
+        let mut conversation = self.request.messages().to_vec();
+        conversation.push(Message::Assistant(std::mem::take(&mut self.turn)));
+        self.pending.extend([
+            AnswerEvent::Call {
+                cost: record.cost,
+                reasoning: record.reasoning,
+            },
+            AnswerEvent::Conversation(conversation),
+            AnswerEvent::Done,
+        ]);
+        Ok(self)
+    }
+
+    /// The answer broken off with `error`, keeping the events that were ready.
+    fn broke_off(self, error: AgentError) -> Failure {
+        Failure {
+            error: Box::new(error),
+            pending: self.pending,
         }
     }
 
-    /// Record in history that the answer broke off with `error`, and return `error`.
-    async fn fail(self, error: AgentError) -> AgentError {
+    /// Record in history that the answer broke off with `error`; the failure to report.
+    async fn fail(self, error: AgentError) -> Failure {
         let Self {
             id,
             agent,
             free_agent,
             text,
+            pending,
             ..
         } = self;
         let reason = error_chain(&error);
@@ -481,7 +628,10 @@ impl Answering {
         {
             tracing::error!(error = %error_chain(&history), "could not write the failed answer to history");
         }
-        error
+        Failure {
+            error: Box::new(error),
+            pending,
+        }
     }
 }
 
@@ -588,6 +738,17 @@ mod tests {
                 AnswerEvent::Reasoning("Pedro wants a name.".into()),
                 AnswerEvent::Text("I am ".into()),
                 AnswerEvent::Text("Liet.".into()),
+                AnswerEvent::Call {
+                    cost: world.ledger.records()[0].cost,
+                    reasoning: "Pedro wants a name.".into(),
+                },
+                AnswerEvent::Conversation(vec![
+                    Message::User("Who are you?".into()),
+                    Message::Assistant(AssistantTurn {
+                        text: "I am Liet.".into(),
+                        ..AssistantTurn::default()
+                    }),
+                ]),
                 AnswerEvent::Done,
             ]
         );

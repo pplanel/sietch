@@ -1,6 +1,6 @@
 //! The guardrails through their interface: a base of rules decides each action.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use sietch_guardrails::{Action, Decision, Effect, Guardrails, ProjectRule, Replica, Rule};
 
@@ -159,6 +159,26 @@ fn a_replaced_replica_decides_anew_without_rebuilding_who_holds_it() -> anyhow::
     ));
     replica.replace(guardrails()?);
     assert_eq!(held.current().decide(&read("/work/a")), Decision::Allow);
+    Ok(())
+}
+
+#[test]
+fn a_session_project_takes_the_rules_of_the_project_holding_it_only() -> anyhow::Result<()> {
+    let guardrails = guardrails()?.with_projects(vec![ProjectRule {
+        project: PathBuf::from("/data"),
+        rule: rule(Effect::Allow, None),
+    }]);
+    let inside = Path::new("/data/sietch");
+    let elsewhere = Path::new("/notes");
+
+    assert_eq!(
+        guardrails.decide_for(&read("/data/a"), Some(inside)),
+        Decision::Allow
+    );
+    assert!(matches!(
+        guardrails.decide_for(&read("/data/a"), Some(elsewhere)),
+        Decision::Ask(_)
+    ));
     Ok(())
 }
 

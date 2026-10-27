@@ -18,5 +18,5 @@ pub use registry::{Registry, RegistryError, SupervisionPolicy};
 pub use service::{Health, Service, ServiceError, Status, Supervisor};
 pub use services::{
     ApprovalsService, ChatService, GuardrailsService, GuardrailsServiceError, HealthService,
-    Served, ServedError,
+    Served, ServedError, SessionsService,
 };

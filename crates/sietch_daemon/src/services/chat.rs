@@ -8,7 +8,7 @@
 
 mod served;
 
-use std::convert::Infallible;
+use std::{convert::Infallible, sync::Arc};
 
 use axum::{
     Json, Router,
@@ -20,11 +20,13 @@ use axum::{
     },
     routing::post,
 };
-use futures::{StreamExt, stream};
+use futures::{StreamExt, stream, stream::BoxStream};
 use serde::Deserialize;
 use serde_json::json;
 pub use served::{Served, ServedError};
-use sietch_agents::{AgentError, Answer, AnswerEvent, FreeAgent, Query, ToolOutcome};
+use sietch_agents::{
+    AnswerEvent, FreeAgent, FreeAgentSessionTools, Query, Sessions, Setting, ToolOutcome,
+};
 use sietch_common::{AgentId, error_chain};
 use sietch_transport::Http;
 use tokio::sync::mpsc;
@@ -39,13 +41,26 @@ const ANSWER_BUFFER: usize = 32;
 pub struct ChatService {
     agent: FreeAgent,
     served: Served,
+    sessions: Option<Sessions>,
 }
 
 impl ChatService {
     /// The service, answering queries to the `served` agents with `agent`.
     #[must_use]
     pub const fn new(agent: FreeAgent, served: Served) -> Self {
-        Self { agent, served }
+        Self {
+            agent,
+            served,
+            sessions: None,
+        }
+    }
+
+    /// This service with the free agent's session tools over `sessions`: it opens, lists and
+    /// closes sessions while it answers.
+    #[must_use]
+    pub fn with_sessions(mut self, sessions: Sessions) -> Self {
+        self.sessions = Some(sessions);
+        self
     }
 }
 
@@ -91,22 +106,12 @@ async fn query(
         }
         Err(rejection) => return failure(rejection.status(), &rejection),
     };
-    match state.agent.query(agent, query).await {
-        Ok(answer) => {
-            let (client, events) = mpsc::channel(ANSWER_BUFFER);
-            // Detached on purpose: the turn outlives the request, so an answer whose client left
-            // is still read to its end and recorded. Its errors are logged and recorded inside.
-            tokio::spawn(relay(answer, client));
-            let events = stream::unfold(events, |mut events| async move {
-                events
-                    .recv()
-                    .await
-                    .map(|event| (Ok::<_, Infallible>(event), events))
-            });
-            Sse::new(events)
-                .keep_alive(KeepAlive::default())
-                .into_response()
-        }
+    let mut setting = Setting::default();
+    if let Some(sessions) = &state.sessions {
+        setting.tools = Some(Arc::new(FreeAgentSessionTools::new(sessions.clone())));
+    }
+    match state.agent.query_in(agent, query, setting).await {
+        Ok(answer) => streamed(answer),
         Err(error) => {
             tracing::error!(error = %error_chain(&error), "could not start the query");
             failure(StatusCode::INTERNAL_SERVER_ERROR, &error)
@@ -114,12 +119,37 @@ async fn query(
     }
 }
 
-/// Read `answer` to its end, so it is recorded, forwarding each event to `client` while it
-/// listens.
-async fn relay(mut answer: Answer, client: mpsc::Sender<Event>) {
+/// `answer` streamed to the client as server-sent events. The answer is read to its end even
+/// when the client leaves.
+pub(super) fn streamed<E: std::error::Error + Send + 'static>(
+    answer: BoxStream<'static, Result<AnswerEvent, E>>,
+) -> Response {
+    let (client, events) = mpsc::channel(ANSWER_BUFFER);
+    // Detached on purpose: the turn outlives the request, so an answer whose client left is still
+    // read to its end and recorded. Its errors are logged and recorded inside.
+    tokio::spawn(relay(answer, client));
+    let events = stream::unfold(events, |mut events| async move {
+        events
+            .recv()
+            .await
+            .map(|event| (Ok::<_, Infallible>(event), events))
+    });
+    Sse::new(events)
+        .keep_alive(KeepAlive::default())
+        .into_response()
+}
+
+/// Read `answer` (a query's, or a session's turn) to its end, so it is recorded, forwarding each
+/// event to `client` while it listens.
+pub(super) async fn relay<E: std::error::Error>(
+    mut answer: BoxStream<'static, Result<AnswerEvent, E>>,
+    client: mpsc::Sender<Event>,
+) {
     let mut listening = true;
     while let Some(item) = answer.next().await {
-        let event = event(item);
+        let Some(event) = event(item) else {
+            continue;
+        };
         if listening && client.send(event).await.is_err() {
             listening = false;
             tracing::debug!("the client left; finishing the answer so it is recorded");
@@ -127,12 +157,15 @@ async fn relay(mut answer: Answer, client: mpsc::Sender<Event>) {
     }
 }
 
-fn failure(status: StatusCode, error: &dyn std::error::Error) -> Response {
+pub(super) fn failure(status: StatusCode, error: &dyn std::error::Error) -> Response {
     (status, Json(json!({"error": error.to_string()}))).into_response()
 }
 
-fn event(item: Result<AnswerEvent, AgentError>) -> Event {
-    match item {
+/// The SSE event for one item of an answer; the bookkeeping items (each call's cost, the whole
+/// conversation) are not sent.
+fn event<E: std::error::Error>(item: Result<AnswerEvent, E>) -> Option<Event> {
+    Some(match item {
+        Ok(AnswerEvent::Call { .. } | AnswerEvent::Conversation(_)) => return None,
         Ok(AnswerEvent::Text(text)) => Event::default().event("text").data(fragment(&text)),
         Ok(AnswerEvent::Reasoning(text)) => {
             Event::default().event("reasoning").data(fragment(&text))
@@ -155,7 +188,7 @@ fn event(item: Result<AnswerEvent, AgentError>) -> Event {
                 .event("error")
                 .data(json!({"error": reason}).to_string())
         }
-    }
+    })
 }
 
 fn fragment(text: &str) -> String {

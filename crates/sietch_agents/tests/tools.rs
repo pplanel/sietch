@@ -3,7 +3,7 @@
 
 use std::{path::Path, sync::Arc};
 
-use futures::TryStreamExt as _;
+use futures::{StreamExt as _, TryStreamExt as _};
 use serde_json::json;
 use sietch_agents::{AnswerEvent, FreeAgent, Hook, Query, ToolOutcome, Verdict};
 use sietch_common::{AgentId, FixedClock, Timestamp};
@@ -87,7 +87,21 @@ async fn ask(world: &World) -> anyhow::Result<Vec<AnswerEvent>> {
         .agent
         .query(AgentId::Liet, Query::parse("Look at the notes.")?)
         .await?;
-    Ok(answer.try_collect().await?)
+    seen(answer).await
+}
+
+/// The events of `answer` the caller sees, without each call's cost and the whole conversation.
+async fn seen(answer: sietch_agents::Answer) -> anyhow::Result<Vec<AnswerEvent>> {
+    let events: Vec<AnswerEvent> = answer.try_collect().await?;
+    Ok(events
+        .into_iter()
+        .filter(|event| {
+            !matches!(
+                event,
+                AnswerEvent::Call { .. } | AnswerEvent::Conversation(_)
+            )
+        })
+        .collect())
 }
 
 #[tokio::test]
@@ -191,9 +205,15 @@ async fn a_model_that_never_stops_calling_tools_is_cut_off() -> anyhow::Result<(
         .agent
         .query(AgentId::Liet, Query::parse("Loop.")?)
         .await?;
-    let result: Result<Vec<_>, _> = answer.try_collect().await;
+    let items: Vec<_> = answer.collect().await;
 
-    assert!(result.is_err());
+    assert!(matches!(items.last(), Some(Err(_))));
+    // Every call made is reported with its cost, the last one included, before the error.
+    let calls = items
+        .iter()
+        .filter(|item| matches!(item, Ok(AnswerEvent::Call { .. })))
+        .count();
+    assert_eq!(calls, 32);
     assert_eq!(world.model.requests().len(), 32);
     assert!(matches!(
         world.history.entries().last().map(|entry| &entry.event),

@@ -53,7 +53,21 @@ async fn ask(agent: &FreeAgent) -> anyhow::Result<Vec<AnswerEvent>> {
     let answer = agent
         .query(AgentId::Liet, Query::parse("How was today?")?)
         .await?;
-    Ok(answer.try_collect().await?)
+    seen(answer).await
+}
+
+/// The events of `answer` the caller sees, without each call's cost and the whole conversation.
+async fn seen(answer: sietch_agents::Answer) -> anyhow::Result<Vec<AnswerEvent>> {
+    let events: Vec<AnswerEvent> = answer.try_collect().await?;
+    Ok(events
+        .into_iter()
+        .filter(|event| {
+            !matches!(
+                event,
+                AnswerEvent::Call { .. } | AnswerEvent::Conversation(_)
+            )
+        })
+        .collect())
 }
 
 #[tokio::test]

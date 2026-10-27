@@ -5,7 +5,7 @@
 
 use sietch_common::AgentId;
 use sietch_identity::{Identity, IdentityError};
-use sietch_model::ModelRequest;
+use sietch_model::{Message, ModelRequest};
 
 /// Builds the call for a query to an agent.
 #[derive(Debug, Clone)]
@@ -50,6 +50,33 @@ impl Context {
             .await
             .map_err(|source| ContextError::Identity { agent, source })?;
         Ok(ModelRequest::new(prompt).with_system(core.as_str()))
+    }
+
+    /// The call that continues `conversation` with `prompt`, asked of `agent`: the agent's core,
+    /// then `note` when there is one (a session's objective, for instance), as the stable prefix.
+    ///
+    /// # Errors
+    ///
+    /// [`ContextError::Identity`] when the agent's core cannot be loaded.
+    pub async fn continue_with(
+        &self,
+        agent: AgentId,
+        conversation: &[Message],
+        prompt: &str,
+        note: Option<&str>,
+    ) -> Result<ModelRequest, ContextError> {
+        let core = self
+            .identity
+            .core(agent)
+            .await
+            .map_err(|source| ContextError::Identity { agent, source })?;
+        let system = note.map_or_else(
+            || core.as_str().to_owned(),
+            |note| format!("{}\n\n{note}", core.as_str()),
+        );
+        let mut messages = conversation.to_vec();
+        messages.push(Message::User(prompt.to_owned()));
+        Ok(ModelRequest::from_messages(messages).with_system(system))
     }
 }
 

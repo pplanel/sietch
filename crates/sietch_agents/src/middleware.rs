@@ -1,7 +1,7 @@
 //! The middleware: hooks before and after a turn and a tool, where modules such as the guardrails
 //! extend the loop without changing it.
 
-use std::fmt;
+use std::{fmt, path::Path};
 
 use futures::future::{self, BoxFuture, FutureExt as _};
 use sietch_approvals::{Answer, Approvals};
@@ -49,7 +49,7 @@ pub trait Hook: Send + Sync + fmt::Debug {
 }
 
 /// The guardrails, run by the agent's loop ahead of every hook for each base tool call: the call
-/// is prepared once (its path resolved), judged, and, when only Pedro
+/// is prepared once (its path resolved), judged for the turn's `project`, and, when only Pedro
 /// can decide, put to him through `approvals` with the very action that will run. What comes
 /// back is the call to run, or why it may not.
 pub async fn guard(
@@ -57,12 +57,13 @@ pub async fn guard(
     approvals: Option<&Approvals>,
     agent: AgentId,
     call: &ToolCall,
+    project: Option<&Path>,
 ) -> Result<Prepared, String> {
     let prepared = tools
         .prepare(call)
         .await
         .map_err(|error| format!("refused by the guardrails: {error}"))?;
-    match tools.judge_prepared(&prepared) {
+    match tools.judge_prepared(&prepared, project) {
         Decision::Allow => Ok(prepared),
         Decision::Deny(reason) => Err(format!("refused by the guardrails: {reason}")),
         Decision::Ask(reason) => {

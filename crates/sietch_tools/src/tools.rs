@@ -263,15 +263,18 @@ impl Tools {
     /// followed. A call that cannot be read or resolved is refused.
     pub async fn judge(&self, call: &ToolCall) -> Decision {
         match self.prepare(call).await {
-            Ok(prepared) => self.judge_prepared(&prepared),
+            Ok(prepared) => self.judge_prepared(&prepared, None),
             Err(error) => Decision::Deny(error.to_string()),
         }
     }
 
-    /// What the guardrails say about `prepared`.
+    /// What the guardrails say about `prepared`, made for `project`: only that project's rules
+    /// apply ahead of the base; without a project, those of the project it falls in.
     #[must_use]
-    pub fn judge_prepared(&self, prepared: &Prepared) -> Decision {
-        self.guardrails.current().decide(&prepared.call.action())
+    pub fn judge_prepared(&self, prepared: &Prepared, project: Option<&Path>) -> Decision {
+        self.guardrails
+            .current()
+            .decide_for(&prepared.call.action(), project)
     }
 
     /// What `prepared` would do, for Pedro to approve: the tool and where it acts (for `shell`,
