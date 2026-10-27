@@ -10,12 +10,17 @@ use std::{convert::Infallible, sync::Arc};
 use axum::{
     Json, Router,
     extract::{FromRequestParts, State, rejection::JsonRejection},
-    http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts},
+    http::{HeaderValue, StatusCode, header, request::Parts},
     response::{
         IntoResponse, Response,
         sse::{Event, KeepAlive, Sse},
     },
     routing::post,
+};
+use axum_extra::{
+    TypedHeader,
+    headers::{Authorization, authorization::Bearer},
+    typed_header::TypedHeaderRejection,
 };
 use futures::StreamExt;
 use serde::Deserialize;
@@ -52,19 +57,17 @@ struct Authenticated(());
 impl FromRequestParts<AppState> for Authenticated {
     type Rejection = Unauthenticated;
 
-    fn from_request_parts(
+    async fn from_request_parts(
         parts: &mut Parts,
         state: &AppState,
-    ) -> impl Future<Output = Result<Self, Self::Rejection>> + Send {
-        // `Auth` is synchronous, so the decision is made now and the future is already ready.
-        std::future::ready(Self::check(&parts.headers, state.auth.as_ref()))
-    }
-}
-
-impl Authenticated {
-    fn check(headers: &HeaderMap, auth: &dyn Auth) -> Result<Self, Unauthenticated> {
-        let credential = bearer(headers).ok_or(Unauthenticated::MissingCredential)?;
-        auth.authenticate(&credential)
+    ) -> Result<Self, Self::Rejection> {
+        let TypedHeader(Authorization(bearer)) =
+            TypedHeader::<Authorization<Bearer>>::from_request_parts(parts, state)
+                .await
+                .map_err(Unauthenticated::NoBearerToken)?;
+        state
+            .auth
+            .authenticate(&Credential::bearer(bearer.token()))
             .map_err(Unauthenticated::Refused)?;
         Ok(Self(()))
     }
@@ -74,9 +77,9 @@ impl Authenticated {
 /// not tell a caller which part was wrong.
 #[derive(Debug, thiserror::Error)]
 enum Unauthenticated {
-    /// No `Authorization: Bearer <token>` header.
+    /// No `Authorization: Bearer <token>` header, or one that does not parse.
     #[error("no bearer token")]
-    MissingCredential,
+    NoBearerToken(#[source] TypedHeaderRejection),
     /// The token was refused.
     #[error("the credential was refused")]
     Refused(#[source] AuthError),
@@ -118,13 +121,6 @@ async fn query(
             failure(StatusCode::INTERNAL_SERVER_ERROR, &error)
         }
     }
-}
-
-/// The bearer token in `headers`, if they carry one.
-fn bearer(headers: &HeaderMap) -> Option<Credential> {
-    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
-    let token = value.strip_prefix("Bearer ")?;
-    Some(Credential::bearer(token))
 }
 
 fn failure(status: StatusCode, error: &dyn std::error::Error) -> Response {

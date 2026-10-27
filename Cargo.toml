@@ -48,6 +48,8 @@ sietch_observability = { path = "crates/sietch_observability" }
 anyhow = "1.0.104"
 # HTTP API for clients, SSE streaming.
 axum = "0.8.9"
+# `TypedHeader<Authorization<Bearer>>`: the API reads the bearer token as a typed header.
+axum-extra = { version = "0.12.6", default-features = false, features = ["typed-header"] }
 # `Stream`, `BoxStream`/`BoxFuture` for the dyn-compatible async traits.
 futures = "0.3.34"
 # The Anthropic client, used only inside sietch_model's `ModelProvider` implementation.

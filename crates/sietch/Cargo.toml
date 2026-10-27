@@ -10,6 +10,7 @@ publish = false
 [dependencies]
 anyhow = { workspace = true }
 axum = { workspace = true }
+axum-extra = { workspace = true }
 futures = { workspace = true }
 secrecy = { workspace = true }
 serde = { workspace = true }
