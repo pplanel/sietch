@@ -42,9 +42,19 @@
           extensions = ["rustfmt" "clippy"];
         };
 
+        # Coverage toolchain: same stable rustc as the default toolchain, plus
+        # llvm-tools-preview. On macOS/aarch64 tarpaulin uses the LLVM coverage
+        # engine (ptrace is x86_64-Linux only), which needs llvm-profdata/llvm-cov
+        # from that component. Adding an extension does not change the rustc
+        # version, so the `cargoArtifacts` dependency cache below is still reused.
+        rustCoverageToolchain = pkgs.rust-bin.stable.latest.default.override {
+          extensions = ["rust-src" "llvm-tools-preview"];
+        };
+
         # 2. Initialize Crane
         craneLib = (crane.mkLib pkgs).overrideToolchain rustToolchain;
         craneLibNightly = (crane.mkLib pkgs).overrideToolchain rustNightlyToolchain;
+        craneLibCoverage = (crane.mkLib pkgs).overrideToolchain rustCoverageToolchain;
 
         # 3. Base workspace source for dependency caching and workspace-wide checks
         src = craneLib.cleanCargoSource ./.;
@@ -153,6 +163,28 @@
               (craneLib.fileset.commonCargoSources ./crates/sietch)
             ];
           });
+
+        # Coverage report (lcov) for Codecov. Built with `nix build .#coverage`,
+        # the report lands at `result/lcov.info`. Not a flake check: it runs the
+        # whole test suite under instrumentation (a second compile with changed
+        # RUSTFLAGS), so it stays off the blocking `nix flake check` gate and is
+        # uploaded as an informational signal instead.
+        coverage = craneLibCoverage.cargoTarpaulin (commonArgs
+          // {
+            inherit cargoArtifacts;
+            # A coverage leaf: don't archive the ~775 MB instrumented target into
+            # the store, nothing downstream reuses it.
+            doInstallCargoArtifacts = false;
+            cargoTarpaulinExtraArgs =
+              "--skip-clean --workspace --all-features --engine llvm --out Lcov --output-dir $out";
+            # tarpaulin records absolute sandbox paths
+            # (/nix/var/nix/builds/.../source/crates/...). Rewrite the lcov SF:
+            # lines to repo-relative paths (crates/...) so Codecov matches files
+            # to the repository tree.
+            postInstall = ''
+              ${pkgs.gnused}/bin/sed -i 's#SF:.*/source/#SF:#' $out/lcov.info
+            '';
+          });
       in {
         formatter = pkgs.nixfmt-rfc-style;
 
@@ -194,7 +226,7 @@
         };
 
         packages = {
-          inherit sietch;
+          inherit sietch coverage;
           default = sietch;
         };
 
