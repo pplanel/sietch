@@ -209,3 +209,31 @@ async fn a_reply_that_breaks_off_ends_with_an_error_event() -> anyhow::Result<()
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn an_answer_is_recorded_even_if_the_client_leaves() -> anyhow::Result<()> {
+    let world = world(InMemoryAuth::accepting_all(), liet()?)?;
+
+    let response = world.send(Some("x"), ASK_HI).await?;
+    let mut stream = response.into_body();
+    let first = stream.frame().await;
+    assert!(first.is_some(), "the answer should have started");
+    drop(stream);
+
+    // Let the turn run on without the client; every fake behind it answers at once.
+    for _ in 0..100 {
+        if world.ledger.records().len() == 1 {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+
+    assert_eq!(
+        world.history.entries()[1].event,
+        HistoryEvent::Answered {
+            text: "Hello, Pedro.".into()
+        }
+    );
+    assert_eq!(world.ledger.records().len(), 1);
+    Ok(())
+}

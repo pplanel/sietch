@@ -22,12 +22,16 @@ use axum_extra::{
     headers::{Authorization, authorization::Bearer},
     typed_header::TypedHeaderRejection,
 };
-use futures::StreamExt;
+use futures::{StreamExt, stream};
 use serde::Deserialize;
 use serde_json::json;
-use sietch_agents::{AgentError, AnswerEvent, FreeAgent, Query};
+use sietch_agents::{AgentError, Answer, AnswerEvent, FreeAgent, Query};
 use sietch_auth::{Auth, AuthError, Credential};
 use sietch_common::error_chain;
+use tokio::sync::mpsc;
+
+/// How many answer events wait for a slow client before the turn waits for it.
+const ANSWER_BUFFER: usize = 32;
 
 #[derive(Debug, Clone)]
 struct AppState {
@@ -113,12 +117,37 @@ async fn query(
         Err(rejection) => return failure(rejection.status(), &rejection),
     };
     match state.agent.query(query).await {
-        Ok(answer) => Sse::new(answer.map(|item| Ok::<_, Infallible>(event(item))))
-            .keep_alive(KeepAlive::default())
-            .into_response(),
+        Ok(answer) => {
+            let (client, events) = mpsc::channel(ANSWER_BUFFER);
+            // Detached on purpose: the turn outlives the request, so an answer whose client left
+            // is still read to its end and recorded. Its errors are logged and recorded inside.
+            tokio::spawn(relay(answer, client));
+            let events = stream::unfold(events, |mut events| async move {
+                events
+                    .recv()
+                    .await
+                    .map(|event| (Ok::<_, Infallible>(event), events))
+            });
+            Sse::new(events)
+                .keep_alive(KeepAlive::default())
+                .into_response()
+        }
         Err(error) => {
             tracing::error!(error = %error_chain(&error), "could not start the query");
             failure(StatusCode::INTERNAL_SERVER_ERROR, &error)
+        }
+    }
+}
+
+/// Read `answer` to its end, so it is recorded, forwarding each event to `client` while it
+/// listens.
+async fn relay(mut answer: Answer, client: mpsc::Sender<Event>) {
+    let mut listening = true;
+    while let Some(item) = answer.next().await {
+        let event = event(item);
+        if listening && client.send(event).await.is_err() {
+            listening = false;
+            tracing::debug!("the client left; finishing the answer so it is recorded");
         }
     }
 }

@@ -99,6 +99,8 @@ impl FreeAgent {
 
     /// Answer `query`. The query is written to history before the model is called; the answer
     /// streams back, and when it ends the answer goes to history and the call to the ledger.
+    /// The answer is recorded only if it is read to its end: dropping it early cancels the model
+    /// call and records nothing more.
     ///
     /// # Errors
     /// [`AgentError::History`] when the query cannot be written to history; the model is then
