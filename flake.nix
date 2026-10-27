@@ -111,6 +111,8 @@
               inherit cargoArtifacts;
               partitions = 1;
               partitionType = "count";
+              # Don't fail the gate while the workspace still has no tests.
+              cargoNextestExtraArgs = "--no-tests=pass";
             });
 
           workspace-hakari = craneLib.mkCargoDerivation {
