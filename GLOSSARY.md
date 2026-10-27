@@ -105,13 +105,16 @@ The runtime that hosts the agents; the agents' body.
 _Avoid_: harness (the general concept), rig (just the library), in_a_diet (the earlier proof of concept), casa (Pedro's affectionate name for it)
 
 **Daemon**:
-A sietch process with its own lifecycle, running routines under a supervisor. It can host several agents or just one. Any daemon can become principal; only its role changes.
+A sietch process with its own lifecycle: a runtime kernel that runs the services registered in it. It can host several agents or just one. Any daemon can become principal; only its role changes.
+
+**Service**:
+A component that registers in the daemon to run. The daemon starts it, stops it and polls its health.
 
 **Transport**:
-A way to reach the daemon (HTTP now). It translates a protocol into calls on the daemon core and holds no logic of its own.
+A way to reach the daemon (HTTP now), itself a service. It mounts what other services expose, authenticates it, and holds no logic of its own.
 
 **Role**:
-The function a daemon serves at a given moment: principal or proxy. It is a value the daemon core routes by, and it follows from who holds the lease.
+The function a daemon serves at a given moment: principal or proxy. It is a value the services route by, and it follows from who holds the lease.
 _Avoid_: mode
 
 **Principal**:

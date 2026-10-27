@@ -14,7 +14,7 @@ flowchart LR
   end
 
   subgraph PR["Principal daemon (any machine)"]
-    API[Transports over the daemon core: HTTP for clients]
+    API[Transport: HTTP for clients, mounted on the kernel]
     AUTH[Authentication: trait]
     AG[Agents: free + sessions]
     CTX[Context]
@@ -75,7 +75,7 @@ flowchart LR
 
 | Piece | What it is | Source |
 |---|---|---|
-| Daemon | Long-lived process, queryable at any time: a set of routines under a supervisor, reached through transports. Any daemon can be principal; only the role changes. | [D] 10, 56; ADR 0010 |
+| Daemon | Long-lived process, queryable at any time: a runtime kernel that runs the services registered in it, reached through transports. Any daemon can be principal; only the role changes. | [D] 10, 56; ADR 0010 |
 | Principal | One at a time. Runs everything: free agents, sessions, loop, tools, guardrails, events, queue. | [D] 54 |
 | Proxy | Gives access to its machine's local system (commands, files, processes and terminals) and stays in hot standby. | [D] 50, 54, 58, 59 |
 | Agent | Unique, never duplicated, not tied to a machine. | [D] 28, 51; ADR 0001 |
@@ -92,10 +92,10 @@ flowchart LR
 
 | Module | Responsibility | Boundary (trait) | Source |
 |---|---|---|---|
-| Daemon core | What the daemon can do, as an in-process interface, under a supervisor that runs the routines. | — | ADR 0010 |
-| Transports | HTTP with SSE for clients; a local socket and others later. Each translates a protocol and holds no logic. gRPC is a separate channel: the principal commands a proxy's local system with it. | — | [D] 21, 24; ADR 0010 |
+| Daemon kernel | Receives the config, starts the logging, runs the services registered in it (start in order, stop in reverse) and polls their health. Depends on no transport and no agent. | `Service` | ADR 0010 |
+| Transports | Modules of `sietch_transport`, each itself a service: HTTP with SSE for clients first, a local socket and others later. A transport mounts a `tower::Service` (axum, tonic and others), authenticates it and holds no logic. gRPC between daemons is a separate channel: the principal commands a proxy's local system with it. | — | [D] 21, 24; ADR 0010 |
 | Authentication | Who may call the API. | `Auth` | [D] 29 |
-| Role | A value (principal or proxy), read from the lease service's view; the daemon core routes by it. It has no logic of its own: the lease, the mandate and the promotion from proxy to principal belong to the lease service, and every write to the state store carries the mandate (fencing). | lease-service client | [D] 55, 56, 60; ADR 0009 |
+| Role | A value (principal or proxy), read from the lease service's view; the services route by it. It has no logic of its own: the lease, the mandate and the promotion from proxy to principal belong to the lease service, and every write to the state store carries the mandate (fencing). | lease-service client | [D] 55, 56, 60; ADR 0009 |
 | Agents | Free agents and sessions; who opens and who closes. | — | [D] 14, 26, 30, 32 |
 | Context | Assembles each call: stable prefix, core, diary on demand. | — | [D] 18, 40 |
 | Identity | Core; diary search; single, serialized, versioned and transactional writer; evidence gate. | `IdentityStore`, `SecretStorage` | [D] 13, 17, 34, 48; ADR 0005 |

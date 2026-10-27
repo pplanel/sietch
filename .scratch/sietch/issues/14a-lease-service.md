@@ -2,7 +2,7 @@
 
 **What to build:** The lease service as a process of its own (ADR 0009). It holds the lease and the mandate in the NATS cluster, outlives the daemon and watches it. The state store gets its NATS adapter. Pedro kills the daemon with SIGKILL and the lease service keeps running and releases the lease at once; a hung daemon loses the lease at its TTL.
 
-**Blocked by:** 05 (State store and mandate), 01a (Daemon core and transports). Outside this repo: the NATS cluster, 3 voters, running through nix-darwin (Pedro reviews that PR).
+**Blocked by:** 05 (State store and mandate), 01a (Daemon runtime kernel). Outside this repo: the NATS cluster, 3 voters, running through nix-darwin (Pedro reviews that PR).
 
 **Status:** ready-for-agent. It may be split when it is planned.
 

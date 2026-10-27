@@ -143,13 +143,14 @@ The agents are unique and not tied to any machine. The identity (self and diary)
 ### Middleware
 89. As a module author, I want hooks before and after each turn and each tool, so that modules extend the loop without changing it.
 
-### Lease service and daemon core (ADR 0009 and 0010)
+### Lease service and daemon kernel (ADR 0009 and 0010)
 90. As Pedro, I want the lease and the mandate held by a process of its own, so that it stays up when the daemon crashes.
 91. As Pedro, I want that process to notice the daemon dying, by its process exiting or by the lease no longer being renewed, so that a SIGKILL and a hang are both handled.
 92. As Pedro, I want the daemons to share one arbiter that is not a single point of failure, so that failover works when any one machine is down.
 93. As Pedro, I want a principal that cannot renew its lease to stop, so that it never works unfenced.
 94. As Pedro, I want events carried by the same cluster and delivered at least once, so that one sent during a failover is not lost.
-95. As Pedro, I want the daemon to be a set of routines and the API only one way to reach it, so that a socket or another transport can be added without touching the core.
+95. As Pedro, I want the daemon to be a runtime that runs the services registered in it and the API only one way to reach it, so that a socket or another transport can be added without touching the daemon.
+96. As Pedro, I want every service to report its health and the daemon to keep the last answer of each, so that I can see what is up and what is not.
 
 ## Implementation Decisions
 
@@ -157,13 +158,13 @@ The agents are unique and not tied to any machine. The identity (self and diary)
 - **Unique agents**, never duplicated and not tied to any machine. One principal at a time runs the whole runtime; the other daemons are proxies of the local system and stay on hot standby (ADR 0001, 0008).
 - **Failover:** a lease held through the lease service; every write carries the mandate and an old mandate is refused. The one that takes over is the first healthy proxy in a fixed priority list. The free agents, the sessions, the queue and the events are recovered. The interrupted turn restarts without redoing interrupted tools (ADR 0008, 0009).
 - **Lease service:** a process of its own per machine that outlives the daemon, watches its process and its heartbeat, and holds the lease and the mandate. The daemons share a NATS JetStream cluster (3 voters) as arbiter and as the bus for events. A principal that cannot renew its lease stops (ADR 0009).
-- **Daemon core and transports:** the daemon is a set of routines under a supervisor; HTTP is a thin transport over its in-process interface, and gRPC stays the channel for commanding a proxy (ADR 0010).
+- **Daemon kernel and transports:** the daemon receives its config and runs the services registered in it, polling their health; it depends on no transport and no agent. HTTP is a module of `sietch_transport`, itself a service, that mounts a `tower::Service`. gRPC stays the channel for commanding a proxy (ADR 0010).
 - **Three storage layers**, each behind a trait:
   - identity, encrypted by the agent's key;
   - history, through `HistoryWriter` and `HistoryReader` (the local log is the default);
   - runtime state: sessions, queue, scheduled events, lease and mandate, persisted through a state store.
 - **Traits as boundaries:** `Auth`, `SecretStorage`, `IdentityStore`, `HistoryWriter`, `HistoryReader`, the state store under the runtime state, `Notifier`, `EventSource`, `ModelProvider` and `Hook`. In v1 each one has at least one real adapter (for the model, Anthropic only) and one in-memory adapter.
-- **Daemon modules:** Daemon core, Transports (HTTP for clients; gRPC is the principal's channel to the proxies), Authentication, Role, Agents, Context, Identity, Guardrails, Approvals, Tools and MCP, Capabilities by objective, Events, Middleware, Observability, Model, History and Subagents.
+- **Daemon modules:** Daemon kernel, Transports (HTTP for clients; gRPC is the principal's channel to the proxies), Authentication, Role, Agents, Context, Identity, Guardrails, Approvals, Tools and MCP, Capabilities by objective, Events, Middleware, Observability, Model, History and Subagents.
 - **Context:** the tool list sent to the model is fixed, with the base tools plus `search_tools` and `call_tool` (ADR 0003). The identity's core sits in the prefix. Diary and history enter only as search results. The free agent builds a fresh context per query or event (ADR 0006). The other layers stay configurable until they are measured.
 - **Identity:** a single, serialized writer per agent. Each write goes to a buffer, is saved as a next version and then applied by transaction; if it fails, there is a rollback, the next version is kept and the case becomes an operational error. The evolutionary history is never deleted. The diary records only with evidence (ADR 0002, 0005).
 - **Guardrails:** a single service with a replica in each daemon. A local edit is merged into the replica and applies only to the project. Every project rule goes through Pedro's approval. The check happens in the principal, before dispatching, against the base plus the session's project rules (ADR 0004).
