@@ -47,6 +47,7 @@ sietch_identity = { path = "crates/sietch_identity" }
 sietch_model = { path = "crates/sietch_model" }
 sietch_observability = { path = "crates/sietch_observability" }
 sietch_secrets = { path = "crates/sietch_secrets" }
+sietch_state = { path = "crates/sietch_state" }
 sietch_storage = { path = "crates/sietch_storage" }
 sietch_transport = { path = "crates/sietch_transport" }
 test_support = { path = "crates/test_support" }

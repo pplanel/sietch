@@ -3695,6 +3695,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sietch_state"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "my-workspace-hack",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "sietch_storage"
 version = "0.4.0"
 dependencies = [
