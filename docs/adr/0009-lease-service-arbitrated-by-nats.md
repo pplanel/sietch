@@ -2,6 +2,10 @@
 
 Status: accepted (2026-10-27, PR #5).
 
+Naming: the "lease service" below is called **LeaseD** from here on (see `GLOSSARY.md`), so that "service" keeps one meaning: a service of the daemon. The decision is unchanged.
+
+Naming: the role called "proxy" below is **follower** from here on, and **Proxy** is the service that exposes a machine's local system, run by every daemon (see `GLOSSARY.md`, ADR 0011). The decision is unchanged.
+
 The lease and the mandate are held by a **lease service**: one process per machine, separate from the daemon, that does not stop when the daemon dies and that watches it. It sees the daemon's process exit (SIGKILL, crash) and it sees the lease stop being renewed (a hang, or a daemon on another machine); either is enough to react. The lease service owns the rules (who holds the lease, the mandate, the refusal of an old mandate, who becomes principal next) and tells the daemon, as a view that can be watched, which role it has.
 
 The runtime state (open sessions, approval queue, scheduled events) is the snapshot the new principal reloads. Each module persists its part through a state store trait that knows versions, conditional writes and watching, and nothing about what a mandate means. Every one of those writes is fenced by the mandate.

@@ -73,8 +73,8 @@ _Avoid_: memory, log
 **Runtime state**:
 What the principal needs to continue where it left off: open sessions, pending approvals, scheduled events, and the mandate.
 
-**Lease service**:
-The process, one per machine and apart from the daemon, that holds the lease and the mandate: it outlives the daemon, watches its process and its heartbeat, refuses a write with an old mandate, and tells the daemon its role.
+**LeaseD**:
+The executable, one per machine and apart from the daemon, that holds the lease and the mandate: it outlives the daemon, watches its process and its heartbeat, refuses a write with an old mandate, and tells the daemon its role. The daemon reaches it through an IPC API. It is not a service of the daemon.
 
 **State store**:
 What persists the runtime state behind a trait: reads, writes conditional on a version, and watching. It knows nothing about mandates.
@@ -92,6 +92,10 @@ _Avoid_: epoch, term
 The hard definitions of what an agent may do. They are single, like the agents; Pedro manages them and can change them at any time.
 _Avoid_: gate (it is only one mechanism that enforces them)
 
+**Replica**:
+The copy of the guardrails a daemon keeps until the next sync, so a decision costs no network round trip.
+_Avoid_: offline copy (a daemon cut off from the network is a failure, not a mode)
+
 **Project rule**:
 A guardrails rule that applies to one project only. It exists only if Pedro approves it.
 
@@ -105,24 +109,34 @@ The runtime that hosts the agents; the agents' body.
 _Avoid_: harness (the general concept), rig (just the library), in_a_diet (the earlier proof of concept), casa (Pedro's affectionate name for it)
 
 **Daemon**:
-A sietch process with its own lifecycle: a runtime kernel that runs the services registered in it. It can host several agents or just one. Any daemon can become principal; only its role changes.
+A single sietch executable: a runtime kernel that supervises the services registered in it. Every daemon runs every service, whatever its role. It can host several agents or just one. Any daemon can become principal; only its role changes.
+
+**Primitive**:
+A core module: it does one thing only, a client never uses it on its own, and it exists to be composed into services. A transport is a primitive.
 
 **Service**:
-A component that registers in the daemon to run. The daemon starts it, stops it and polls its health.
+A composition of primitives that delivers one business rule and registers in the daemon to run. The daemon starts it, stops it and polls its health. Everything the system runs is a service of the daemon, except LeaseD.
+
+**Registry**:
+Where the services are registered, by the configuration or by Pedro. A service enters it by implementing the trait the registry requires.
 
 **Transport**:
-A way to reach the daemon (HTTP now), itself a service. It mounts what other services expose, authenticates it, and holds no logic of its own.
+The primitive that carries a service's communication (HTTP, gRPC and others). Each service chooses the transports that fit it, and several run at once. It holds no logic of its own.
 
 **Role**:
-The function a daemon serves at a given moment: principal or proxy. It is a value the services route by, and it follows from who holds the lease.
+The function a daemon serves at a given moment: principal or follower. It is a value the services route by, and it follows from who holds the lease.
 _Avoid_: mode
 
 **Principal**:
-The daemon that, at a given moment, runs the agents' runtime: free agents, sessions and everything else. There is only one at a time.
+The daemon that, at a given moment, acts on the agents' runtime: free agents, sessions and everything else. There is only one at a time.
 _Avoid_: master, leader
 
+**Follower**:
+The role of every daemon that is not the principal: it runs the same services without acting on the runtime, keeps reading the runtime state, and stands by to take over as principal.
+_Avoid_: proxy (that is a service), standby
+
 **Proxy**:
-The role of a daemon that is not the principal: it gives access to its machine's local system (commands, files, processes and terminals) and stands by to take over as principal.
+The service that gives access to its machine's local system (commands, files, processes and terminals). Every daemon runs it, whatever its role.
 
 **Failover**:
 When the principal goes down, another daemon takes over the runtime and every main process moves to it. It is resilience and continuity, not a way to switch machines to work.

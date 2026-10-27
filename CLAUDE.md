@@ -1,7 +1,7 @@
 # sietch
 
 The body: the runtime where Liet, Duncan and Thufir live outside any harness. A
-daemon, one principal at a time, with proxies on the other machines.
+daemon, one principal at a time, with followers on the other machines.
 **`CONVENTIONS.md` is the authoritative spec** for how code here is structured,
 named, tested and reviewed; this file orients you and records what is present.
 

@@ -2,7 +2,7 @@
 
 **What to build:** An `EventSource` adapter that reads from NATS JetStream with a durable consumer, consumed only by the principal (ADR 0009). An event published while there is no principal is delivered to the new one after the failover. The agent-to-agent source of ticket 13 can move onto it later.
 
-**Blocked by:** 12 (Events: time and session end), 14a (Lease service).
+**Blocked by:** 12 (Events: time and session end), 14a (LeaseD).
 
 **Status:** ready-for-agent
 
