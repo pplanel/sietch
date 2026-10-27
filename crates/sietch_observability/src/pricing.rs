@@ -108,6 +108,14 @@ impl PriceTable {
 #[serde(transparent)]
 pub struct Cost(u64);
 
+impl Cost {
+    /// This cost and `other` together.
+    #[must_use]
+    pub const fn plus(self, other: Self) -> Self {
+        Self(self.0.saturating_add(other.0))
+    }
+}
+
 impl fmt::Display for Cost {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         const PICOS_PER_DOLLAR: u64 = 1_000_000_000_000;

@@ -154,6 +154,14 @@ impl Guardrails {
     /// decides; when none does, Pedro decides.
     #[must_use]
     pub fn decide(&self, action: &Action) -> Decision {
+        self.decide_for(action, None)
+    }
+
+    /// The decision for `action` taken for `project`: only the rules of that project, or of a
+    /// project holding it, come ahead of the base, as a session works in one project. Without a
+    /// project, the rules of whichever project the action falls in apply.
+    #[must_use]
+    pub fn decide_for(&self, action: &Action, project: Option<&std::path::Path>) -> Decision {
         let path = action.path();
         let (denies, rest): (Vec<&Rule>, Vec<&Rule>) = self
             .base
@@ -163,6 +171,7 @@ impl Guardrails {
         let projects = self
             .projects
             .iter()
+            .filter(|rule| project.is_none_or(|project| project.starts_with(&rule.project)))
             .filter(|project| path.is_absolute() && path.starts_with(&project.project))
             .map(|project| &project.rule);
         denies

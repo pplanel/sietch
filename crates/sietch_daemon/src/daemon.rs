@@ -3,7 +3,7 @@
 
 use std::{future::Future, sync::Arc};
 
-use sietch_agents::{Diary, FreeAgent};
+use sietch_agents::{Diary, FreeAgent, Sessions};
 use sietch_approvals::{ApprovalError, Approvals, TerminalNotifier};
 use sietch_auth::TokenAuth;
 use sietch_common::SystemClock;
@@ -21,7 +21,8 @@ use sietch_transport::Http;
 
 use crate::{
     ApprovalsService, ChatService, Config, Directories, GuardrailsService, GuardrailsServiceError,
-    HealthService, Registry, RegistryError, Served, ServedError, SupervisionPolicy,
+    HealthService, Registry, RegistryError, Served, ServedError, SessionsService,
+    SupervisionPolicy,
 };
 
 /// A sietch daemon, built from its configuration.
@@ -145,6 +146,7 @@ impl Daemon {
         .with_tools(Tools::new(Arc::new(LocalMachine), replica))
         .with_diary(diary)
         .with_approvals(approvals.clone());
+        let sessions = Sessions::new(state.clone(), agent.clone(), Arc::new(SystemClock));
 
         let mut registry = Registry::new(SupervisionPolicy::default());
         registry.serve(Http::new(
@@ -153,7 +155,9 @@ impl Daemon {
         ));
         registry.register(HealthService::new(registry.health()))?;
         registry.register(guardrails)?;
-        registry.register(ChatService::new(agent, served))?;
+        registry
+            .register(ChatService::new(agent, served.clone()).with_sessions(sessions.clone()))?;
+        registry.register(SessionsService::new(sessions, served))?;
         registry.register(ApprovalsService::new(approvals))?;
         tracing::info!(listen = %config.listen, model = %config.model.id, "sietch daemon running");
         registry.run(shutdown).await;
