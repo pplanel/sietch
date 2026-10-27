@@ -1,6 +1,7 @@
 use std::{collections::VecDeque, sync::Arc};
 
 use futures::{StreamExt, stream, stream::BoxStream};
+use sietch_approvals::Approvals;
 use sietch_common::{AgentId, Clock, QueryId, error_chain};
 use sietch_context::{Context, ContextError};
 use sietch_history::{HistoryEntry, HistoryError, HistoryEvent, HistoryWriter};
@@ -11,7 +12,7 @@ use sietch_model::{
 use sietch_observability::{Observability, ObservabilityError};
 use sietch_tools::Tools;
 
-use crate::{Diary, Hook, Verdict, middleware::GuardrailsHook};
+use crate::{Diary, GuardrailsHook, Hook, Verdict};
 
 /// The most model calls one answer may take; a loop of tools past it is cut.
 const MAX_TURNS: usize = 32;
@@ -117,6 +118,7 @@ pub struct FreeAgent {
     clock: Arc<dyn Clock>,
     tools: Option<Tools>,
     diary: Option<Diary>,
+    approvals: Option<Approvals>,
     hooks: Vec<Arc<dyn Hook>>,
 }
 
@@ -140,17 +142,25 @@ impl FreeAgent {
             clock,
             tools: None,
             diary: None,
+            approvals: None,
             hooks: Vec::new(),
         }
     }
 
     /// This agent with the base `tools`, offered on every call (ADR 0003). Their guardrails
-    /// come with them, as the first hook, so a tool never runs unjudged.
+    /// come with them, judging each call ahead of every other hook, so a tool never runs
+    /// unjudged.
     #[must_use]
     pub fn with_tools(mut self, tools: Tools) -> Self {
-        self.hooks
-            .insert(0, Arc::new(GuardrailsHook::new(tools.clone())));
         self.tools = Some(tools);
+        self
+    }
+
+    /// This agent asking Pedro through `approvals` when the guardrails leave an action to him,
+    /// instead of refusing it.
+    #[must_use]
+    pub fn with_approvals(mut self, approvals: Approvals) -> Self {
+        self.approvals = Some(approvals);
         self
     }
 
@@ -258,7 +268,13 @@ impl FreeAgent {
     /// Run `call` through the hooks and the tools: the result for the model and how it went.
     async fn use_tool(&self, agent: AgentId, call: &ToolCall) -> (ToolResult, ToolOutcome) {
         let mut refusal = None;
-        for hook in &self.hooks {
+        if let Some(tools) = &self.tools {
+            let guardrails = GuardrailsHook::new(tools.clone(), self.approvals.clone());
+            if let Verdict::Refuse(reason) = guardrails.before_tool(agent, call).await {
+                refusal = Some(reason);
+            }
+        }
+        for hook in self.hooks.iter().filter(|_| refusal.is_none()) {
             if let Verdict::Refuse(reason) = hook.before_tool(agent, call).await {
                 refusal = Some(reason);
                 break;
@@ -380,9 +396,15 @@ impl Answering {
             return Err(self.fail(AgentError::TooManyTurns).await);
         }
         let turn = std::mem::take(&mut self.turn);
+        // The calls of one turn run together, so one waiting for Pedro holds none of the others.
+        let used = futures::future::join_all(
+            turn.tool_calls
+                .iter()
+                .map(|call| self.free_agent.use_tool(self.agent, call)),
+        )
+        .await;
         let mut results = Vec::new();
-        for call in &turn.tool_calls {
-            let (result, outcome) = self.free_agent.use_tool(self.agent, call).await;
+        for (call, (result, outcome)) in turn.tool_calls.iter().zip(used) {
             let used = HistoryEvent::UsedTool {
                 name: call.name.clone(),
                 input: call.input.clone(),

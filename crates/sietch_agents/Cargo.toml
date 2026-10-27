@@ -8,6 +8,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+sietch_approvals = { workspace = true }
 futures = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -26,6 +27,7 @@ my-workspace-hack.workspace = true
 
 [dev-dependencies]
 anyhow = { workspace = true }
+sietch_state = { workspace = true }
 tempfile = { workspace = true }
 test_support = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt"] }

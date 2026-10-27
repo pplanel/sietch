@@ -283,3 +283,62 @@ async fn hooks_run_around_each_turn_and_each_tool() -> anyhow::Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn an_action_left_to_pedro_waits_for_his_yes_while_the_others_run() -> anyhow::Result<()> {
+    use sietch_approvals::{ApprovalId, Approvals, InMemoryNotifier};
+    use sietch_state::State;
+
+    let dir = tempfile::tempdir()?;
+    let written = dir.path().join("out.md");
+    let base = json!({"rules": [
+        {"effect": "allow", "actions": ["list"], "under": dir.path().canonicalize()?},
+        {"effect": "ask", "actions": ["write"], "reason": "writing needs Pedro"}
+    ]})
+    .to_string();
+    let mut world = world(
+        calling(vec![
+            call(
+                "toolu_1",
+                "write",
+                &json!({"path": written, "content": "x"}),
+            ),
+            call("toolu_2", "list", &json!({"path": dir.path()})),
+        ])?,
+        &base,
+    )
+    .await?;
+    let notifier = Arc::new(InMemoryNotifier::default());
+    let approvals = Approvals::new(
+        State::start(),
+        notifier.clone(),
+        Arc::new(FixedClock::at(Timestamp::from_unix_millis(0))),
+        std::time::Duration::from_secs(60),
+    );
+    world.agent = world.agent.with_approvals(approvals.clone());
+
+    let pedro = tokio::spawn(async move {
+        loop {
+            if let Some(approval) = approvals.pending()?.first() {
+                let id = ApprovalId::parse(&approval.id.to_string())?;
+                approvals.answer(id, true, None).await?;
+                return anyhow::Ok(());
+            }
+            tokio::task::yield_now().await;
+        }
+    });
+    let events = ask(&world).await?;
+    pedro.await??;
+
+    assert!(events.contains(&AnswerEvent::Tool {
+        name: "write".into(),
+        outcome: ToolOutcome::Ran
+    }));
+    assert!(events.contains(&AnswerEvent::Tool {
+        name: "list".into(),
+        outcome: ToolOutcome::Ran
+    }));
+    assert_eq!(std::fs::read_to_string(&written)?, "x");
+    assert_eq!(notifier.sent()[0].why, "writing needs Pedro");
+    Ok(())
+}

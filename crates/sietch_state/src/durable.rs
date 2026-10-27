@@ -1,0 +1,190 @@
+//! Where the runtime state is kept so it outlives the daemon: every write is saved before it is
+//! seen.
+
+use std::{
+    collections::BTreeMap,
+    error::Error,
+    fmt,
+    sync::{Mutex, PoisonError},
+};
+
+use futures::future::{self, BoxFuture, FutureExt as _};
+use sietch_storage::{DuckDbConnection, SqlValue, StorageError};
+
+use crate::{Key, Version};
+
+/// One value kept: its key, its version and its stored form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stored {
+    /// The key.
+    pub key: Key,
+    /// Its version.
+    pub version: Version,
+    /// The value, as stored.
+    pub value: Vec<u8>,
+}
+
+/// Where the state is kept between runs.
+pub trait Durable: Send + Sync + fmt::Debug {
+    /// Every value kept.
+    ///
+    /// # Errors
+    /// [`DurableError`] when the place cannot be read.
+    fn load(&self) -> BoxFuture<'_, Result<Vec<Stored>, DurableError>>;
+
+    /// Keep `value` at `key`, at `version`; `None` removes the key.
+    ///
+    /// # Errors
+    /// [`DurableError`] when the place cannot be written; the write is then not applied.
+    fn save<'a>(
+        &'a self,
+        key: &'a Key,
+        version: Version,
+        value: Option<&'a [u8]>,
+    ) -> BoxFuture<'a, Result<(), DurableError>>;
+}
+
+/// Why the state could not be kept or read back.
+#[derive(Debug, thiserror::Error)]
+#[error("the runtime state could not be kept")]
+pub struct DurableError(#[source] Box<dyn Error + Send + Sync>);
+
+impl From<StorageError> for DurableError {
+    fn from(error: StorageError) -> Self {
+        Self(Box::new(error))
+    }
+}
+
+/// The state kept in memory, for tests: share it between two states to play a restart.
+#[derive(Debug, Default)]
+pub struct InMemoryDurable {
+    rows: Mutex<BTreeMap<Key, (Version, Vec<u8>)>>,
+}
+
+impl Durable for InMemoryDurable {
+    fn load(&self) -> BoxFuture<'_, Result<Vec<Stored>, DurableError>> {
+        let rows = self
+            .rows
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .map(|(key, (version, value))| Stored {
+                key: key.clone(),
+                version: *version,
+                value: value.clone(),
+            })
+            .collect();
+        future::ready(Ok(rows)).boxed()
+    }
+
+    fn save<'a>(
+        &'a self,
+        key: &'a Key,
+        version: Version,
+        value: Option<&'a [u8]>,
+    ) -> BoxFuture<'a, Result<(), DurableError>> {
+        let mut rows = self.rows.lock().unwrap_or_else(PoisonError::into_inner);
+        match value {
+            Some(value) => {
+                rows.insert(key.clone(), (version, value.to_vec()));
+            }
+            None => {
+                rows.remove(key);
+            }
+        }
+        drop(rows);
+        future::ready(Ok(())).boxed()
+    }
+}
+
+/// The state kept in a `DuckDB` table, `runtime_state(key, version, value)`.
+#[derive(Debug)]
+pub struct DuckDbDurable {
+    db: DuckDbConnection,
+}
+
+impl DuckDbDurable {
+    /// The state kept through `db`, creating its table if needed.
+    ///
+    /// # Errors
+    /// [`DurableError`] when the table cannot be created.
+    pub async fn open(db: DuckDbConnection) -> Result<Self, DurableError> {
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS runtime_state \
+             (key VARCHAR PRIMARY KEY, version BIGINT NOT NULL, value BLOB NOT NULL)",
+            vec![],
+        )
+        .await?;
+        Ok(Self { db })
+    }
+}
+
+/// A row that does not read back as a kept value: the table was changed by hand.
+#[derive(Debug, thiserror::Error)]
+#[error("a runtime_state row is not a key, a version and a value")]
+struct BadRow;
+
+impl Durable for DuckDbDurable {
+    fn load(&self) -> BoxFuture<'_, Result<Vec<Stored>, DurableError>> {
+        async move {
+            let rows = self
+                .db
+                .query("SELECT key, version, value FROM runtime_state", vec![])
+                .await?;
+            rows.into_iter()
+                .map(|row| match row.as_slice() {
+                    [
+                        SqlValue::Text(key),
+                        SqlValue::Integer(version),
+                        SqlValue::Blob(value),
+                    ] => {
+                        let key = Key::parse(key).map_err(|error| DurableError(Box::new(error)))?;
+                        let version = u64::try_from(*version)
+                            .map_err(|error| DurableError(Box::new(error)))?;
+                        Ok(Stored {
+                            key,
+                            version: Version(version),
+                            value: value.clone(),
+                        })
+                    }
+                    _ => Err(DurableError(Box::new(BadRow))),
+                })
+                .collect()
+        }
+        .boxed()
+    }
+
+    fn save<'a>(
+        &'a self,
+        key: &'a Key,
+        version: Version,
+        value: Option<&'a [u8]>,
+    ) -> BoxFuture<'a, Result<(), DurableError>> {
+        async move {
+            let text = SqlValue::Text(key.as_str().to_owned());
+            match value {
+                Some(value) => {
+                    let version =
+                        i64::try_from(version.0).map_err(|error| DurableError(Box::new(error)))?;
+                    self.db
+                        .execute(
+                            "INSERT OR REPLACE INTO runtime_state VALUES (?, ?, ?)",
+                            vec![
+                                text,
+                                SqlValue::Integer(version),
+                                SqlValue::Blob(value.to_vec()),
+                            ],
+                        )
+                        .await?;
+                }
+                None => {
+                    self.db
+                        .execute("DELETE FROM runtime_state WHERE key = ?", vec![text])
+                        .await?;
+                }
+            }
+            Ok(())
+        }
+        .boxed()
+    }
+}

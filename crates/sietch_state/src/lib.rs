@@ -3,8 +3,10 @@
 //! conditional on a version; reads take the current snapshot through an `Arc`, without the
 //! channel, and can wait for the next one.
 
+mod durable;
 mod key;
 mod state;
 
+pub use durable::{DuckDbDurable, Durable, DurableError, InMemoryDurable, Stored};
 pub use key::{Key, KeyError};
 pub use state::{Expected, Snapshot, State, StateError, Version};

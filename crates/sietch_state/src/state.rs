@@ -5,14 +5,14 @@ use std::{collections::BTreeMap, future::Future, sync::Arc};
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::Key;
+use crate::{Durable, DurableError, Key};
 
 /// How many writes may wait for the writer before a caller waits too.
 const PENDING_WRITES: usize = 64;
 
 /// The version of a value: every write gets one higher than any before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Version(u64);
+pub struct Version(pub(crate) u64);
 
 /// What a write expects to find at its key; anything else is a conflict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +42,15 @@ pub enum StateError {
         /// The cause.
         #[source]
         source: serde_json::Error,
+    },
+    /// The write could not be kept, so it was not applied.
+    #[error("the write to {key} could not be kept")]
+    Persist {
+        /// The key.
+        key: Key,
+        /// The cause.
+        #[source]
+        source: DurableError,
     },
     /// The writer is gone, so the state can no longer change.
     #[error("the state's writer is gone")]
@@ -83,9 +92,36 @@ impl State {
     /// Outside a Tokio runtime, as `tokio::spawn` does.
     #[must_use]
     pub fn start() -> Self {
+        Self::spawn(Snapshot::default(), None)
+    }
+
+    /// The state kept in `durable`: what it holds is loaded, and from then on every write is
+    /// kept there before it is seen. The writer runs on the current Tokio runtime.
+    ///
+    /// # Errors
+    /// [`DurableError`] when what is kept cannot be loaded.
+    ///
+    /// # Panics
+    /// Outside a Tokio runtime, as `tokio::spawn` does.
+    pub async fn start_kept(durable: Arc<dyn Durable>) -> Result<Self, DurableError> {
+        let mut snapshot = Snapshot::default();
+        for stored in durable.load().await? {
+            snapshot.last = snapshot.last.max(stored.version.0);
+            snapshot.entries.insert(
+                stored.key,
+                Entry {
+                    value: Arc::from(stored.value),
+                    version: stored.version,
+                },
+            );
+        }
+        Ok(Self::spawn(snapshot, Some(durable)))
+    }
+
+    fn spawn(snapshot: Snapshot, durable: Option<Arc<dyn Durable>>) -> Self {
         let (writes, pending) = mpsc::channel(PENDING_WRITES);
-        let (publish, snapshots) = watch::channel(Arc::new(Snapshot::default()));
-        tokio::spawn(write_all(pending, publish));
+        let (publish, snapshots) = watch::channel(Arc::new(snapshot));
+        tokio::spawn(write_all(pending, publish, durable));
         Self { writes, snapshots }
     }
 
@@ -222,16 +258,35 @@ impl Snapshot {
     }
 }
 
-/// The single writer: apply each write in arrival order, publish the new snapshot, answer.
-async fn write_all(mut pending: mpsc::Receiver<Write>, publish: watch::Sender<Arc<Snapshot>>) {
+/// The single writer: apply each write in arrival order, keep it when the state is kept, then
+/// publish the new snapshot and answer.
+async fn write_all(
+    mut pending: mpsc::Receiver<Write>,
+    publish: watch::Sender<Arc<Snapshot>>,
+    durable: Option<Arc<dyn Durable>>,
+) {
     while let Some(write) = pending.recv().await {
         let current = Arc::clone(&publish.borrow());
-        let outcome = current.apply(&write).map(|(next, version)| {
-            if let Some(next) = next {
-                publish.send_replace(Arc::new(next));
+        let outcome = match current.apply(&write) {
+            Ok((Some(next), version)) => {
+                let kept = match &durable {
+                    Some(durable) => durable
+                        .save(&write.key, version, write.value.as_deref())
+                        .await
+                        .map_err(|source| StateError::Persist {
+                            key: write.key.clone(),
+                            source,
+                        }),
+                    None => Ok(()),
+                };
+                kept.map(|()| {
+                    publish.send_replace(Arc::new(next));
+                    version
+                })
             }
-            version
-        });
+            Ok((None, version)) => Ok(version),
+            Err(error) => Err(error),
+        };
         // The caller may have stopped waiting; the write stands either way.
         let _ = write.reply.send(outcome);
     }
