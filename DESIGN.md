@@ -14,7 +14,7 @@ flowchart LR
   end
 
   subgraph PR["Principal daemon (any machine)"]
-    API[Transport: HTTP for clients, mounted on the kernel]
+    API[Transports: HTTP and gRPC primitives, chosen per service]
     AUTH[Authentication: trait]
     AG[Agents: free + sessions]
     CTX[Context]
@@ -28,18 +28,18 @@ flowchart LR
     OBS[Observability: ledger]
     MOD[Model: trait]
     HIS[History: read and write]
-    ROLE[Role: lease + mandate]
+    LSC[Service that talks to LeaseD: role + mandate]
   end
 
-  subgraph PX["Proxy daemons (each machine)"]
-    LOC[Local system: commands, files, processes, terminals]
+  subgraph PX["Follower daemons (each machine)"]
+    LOC[Proxy service: local system, commands, files, processes, terminals]
     STBY[Hot standby]
   end
 
-  GS[(Single guardrails service)]
-  CAT[(Catalog service: capabilities and agent.md profiles)]
+  GS[(Guardrails base, in storage)]
+  CAT[(Catalog: capabilities and agent.md profiles)]
   IS[(Identity storage, encrypted)]
-  LS["Lease service (own process, outlives the daemon)"]
+  LS["LeaseD (own executable, outlives the daemon)"]
   SST[(State store: runtime state)]
   NATS[(NATS JetStream cluster: lease, mandate, state, events)]
   HS[(History storage: local log, ghola, ghola2…)]
@@ -60,7 +60,7 @@ flowchart LR
   FER -->|gRPC| LOC
   EV --> AG
   HIS <--> HS
-  ROLE <--> LS
+  LSC <--> LS
   AG -->|state, with the mandate| SST
   STBY -->|reads continuously| SST
   LS <--> NATS
@@ -75,15 +75,15 @@ flowchart LR
 
 | Piece | What it is | Source |
 |---|---|---|
-| Daemon | Long-lived process, queryable at any time: a runtime kernel that runs the services registered in it, reached through transports. Any daemon can be principal; only the role changes. | [D] 10, 56; ADR 0010 |
-| Principal | One at a time. Runs everything: free agents, sessions, loop, tools, guardrails, events, queue. | [D] 54 |
-| Proxy | Gives access to its machine's local system (commands, files, processes and terminals) and stays in hot standby. | [D] 50, 54, 58, 59 |
+| Daemon | Long-lived process, queryable at any time: a runtime kernel that runs the services registered in it. Every daemon runs every service; any daemon can be principal, and only the role changes. | [D] 10, 56; ADR 0011 |
+| Principal | One at a time. Acts on everything: free agents, sessions, loop, tools, guardrails, events, queue. | [D] 54 |
+| Follower | Every other daemon: runs the same services without acting on the runtime, and stays in hot standby. | [D] 50, 54, 58, 59 |
 | Agent | Unique, never duplicated, not tied to a machine. | [D] 28, 51; ADR 0001 |
-| Guardrails service | Single; each daemon keeps a replica. | [D] 15, 36; ADR 0004 |
-| Catalog service | Single and separate. Holds capabilities and profiles (`agent.md`). Pedro manages it; an agent proposes through approval. | [D] 61, 63, 64 |
+| Guardrails | A service of every daemon over a single base in storage; each daemon keeps a replica until the next sync. | [D] 15, 36; ADR 0004 |
+| Catalog | A service of every daemon. Holds capabilities and profiles (`agent.md`). Pedro manages it; an agent proposes through approval. | [D] 61, 63, 64 |
 | Identity storage | Encrypted with the agent's key. | [D] 13, 16; ADR 0002 |
 | History storage | Read and write through traits with adapters; the default is the local log. | [D] 25, 53 |
-| Lease service | One process per machine, apart from the daemon: outlives it, watches its process and its heartbeat, holds the lease and the mandate, refuses an old mandate, and tells the daemon its role. | ADR 0009 |
+| LeaseD | One process per machine, apart from the daemon: outlives it, watches its process and its heartbeat, holds the lease and the mandate, refuses an old mandate, and tells the daemon its role. | ADR 0009 |
 | State store | Persists the runtime state (open sessions, approval queue, scheduled events), each module its part, behind a trait: reads, writes conditional on a version, watch. Every write carries the mandate. | [D] 59, 62; ADR 0009 |
 | NATS cluster | The arbiter the daemons share (3 voters: the VPS and two Macs) and the bus for events. | ADR 0009 |
 | Self evolution | Process separate from sessions (dreaming is out of scope). | [D] 34, 39 |
@@ -92,16 +92,15 @@ flowchart LR
 
 | Module | Responsibility | Boundary (trait) | Source |
 |---|---|---|---|
-| Daemon kernel | Receives the config, starts the logging, runs the services registered in it (start in order, stop in reverse) and polls their health. The services are its modules (session, observability and so on). Never depends on a transport, and at first on no agent. | `Service` | ADR 0010 |
-| Transports | Modules of `sietch_transport`, each itself a service: HTTP with SSE for clients first, a local socket and others later. A transport mounts a `tower::Service` (axum, tonic and others), authenticates it and holds no logic. gRPC between daemons is a separate channel: the principal commands a proxy's local system with it. | — | [D] 21, 24; ADR 0010 |
+| Daemon kernel | Receives the config, starts the logging, runs the services registered in it (start in order, stop in reverse) and polls their health. The services are modules of the daemon crate, which therefore brings most of the dependencies; the kernel itself names no transport. | `Service` | ADR 0011 |
+| Transports | A primitive, modules of `sietch_transport`: HTTP with SSE and gRPC, others later. Each service chooses its transports, and several run at once. HTTP shares one listener and each service declares its prefix; gRPC is one server where the services register. A transport mounts a `tower::Service` and holds no logic. | — | [D] 21, 24; ADR 0011 |
 | Authentication | Who may call the API. | `Auth` | [D] 29 |
-| Role | A value (principal or proxy), read from the lease service's view; the services route by it. It has no logic of its own: the lease, the mandate and the promotion from proxy to principal belong to the lease service, and every write to the state store carries the mandate (fencing). | lease-service client | [D] 55, 56, 60; ADR 0009 |
 | Agents | Free agents and sessions; who opens and who closes. | — | [D] 14, 26, 30, 32 |
 | Context | Assembles each call: stable prefix, core, diary on demand. | — | [D] 18, 40 |
 | Identity | Core; diary search; single, serialized, versioned and transactional writer; evidence gate. | `IdentityStore`, `SecretStorage` | [D] 13, 17, 34, 48; ADR 0005 |
 | Guardrails | Decides each action against the single base + the session's project rules; maintains the replica. | guardrails service client | [D] 33, 36, 37, 51 |
 | Approvals | Queue in the runtime state; the action waits, the session can continue. | `Notifier` | [D] 41 |
-| Tools and MCP | Base tools + meta-tools `search_tools` / `call_tool`; execution on the principal or on the target machine's proxy. | MCP client, gRPC to the proxy | [D] 38, 54; ADR 0003 |
+| Tools and MCP | Base tools + meta-tools `search_tools` / `call_tool`; execution on the principal or through the target machine's Proxy service. | MCP client, Proxy service (gRPC) | [D] 38, 54; ADR 0003 |
 | Capabilities per objective | Profile (`agent.md` from the catalog) declared on opening; an extra request goes to the guardrails. | catalog client | [D] 31, 45, 64 |
 | Events | Sources that wake the free agent (NATS JetStream is one adapter, consumed only by the principal). | `EventSource` | [D] 22; ADR 0009 |
 | Middleware | Hooks before and after a turn and a tool. | `Hook` | [D] 48 |
@@ -109,6 +108,13 @@ flowchart LR
 | Model | Only Anthropic in v1. | `ModelProvider` | [D] 42 |
 | History | Write and read; reading becomes a search capability, and the context receives only what was found. | `HistoryWriter`, `HistoryReader` | [D] 25, 53 |
 | Subagents | Workers without identity, defined by an `agent.md` from the catalog (the same artifact as the profile); the independent agent is one without a parent. | — | [D] 43, 65 |
+
+Every module above except the kernel is a primitive: it does one thing and a client never uses it on its own. The services compose them; each arrives with its ticket.
+
+| Service | What it delivers | Transport | Source |
+|---|---|---|---|
+| Health | The aggregate of every service's `health()` at `/health`. | HTTP | ADR 0011; ticket 01a |
+| Proxy | Its machine's local system: commands, files, processes and terminals. Runs in every daemon, whatever its role. | gRPC | [D] 50, 54; ticket 14 |
 
 ## 4. Context layers
 
@@ -202,16 +208,16 @@ A single writer per agent, which serializes concurrent sessions. The storage ref
 
 ### 5.6 Tool on another machine
 
-`cargo test` in a project on caladan: the session runs on the principal, and the guardrails are checked there, against the base + the session's project rules → gRPC → caladan's proxy → executes → result. [D] 51, 54
+`cargo test` in a project on caladan: the session runs on the principal, and the guardrails are checked there, against the base + the session's project rules → gRPC → caladan's Proxy service → executes → result. [D] 51, 54
 
 ### 5.7 Failover
 
 ```mermaid
 sequenceDiagram
   participant P1 as Principal (mandate n)
-  participant S1 as Lease service (principal's machine)
+  participant S1 as LeaseD (principal's machine)
   participant N as NATS cluster
-  participant X as Proxy (hot standby)
+  participant X as Follower (hot standby)
   loop healthy
     P1->>S1: heartbeat
     S1->>N: renews lease
@@ -228,16 +234,16 @@ sequenceDiagram
   X->>X: role = principal; loads free agents, sessions, queue, events
   X->>X: turn that was in progress restarts from the history
   P1-->>N: late write (mandate n) → refused
-  Note over P1: when it comes back, it becomes a proxy
+  Note over P1: when it comes back, it becomes a follower
 ```
 
-The lease service does not stop with the daemon. It releases the lease at once only when it sees the process die; otherwise the TTL decides, and between machines the lease is the only signal. A principal that cannot renew its lease steps down. Restarting a dead daemon is launchd's job. ADR 0009
+LeaseD does not stop with the daemon. It releases the lease at once only when it sees the process die; otherwise the TTL decides, and between machines the lease is the only signal. A principal that cannot renew its lease steps down. Restarting a dead daemon is launchd's job. ADR 0009
 
-The turn restarts without redoing any interrupted tool; the agent decides with what is in the history [D] 66. The proxy that takes over is the first healthy one in a priority list configured by Pedro [D] 67. [D] 55, 57, 59, 60
+The turn restarts without redoing any interrupted tool; the agent decides with what is in the history [D] 66. The follower that takes over is the first healthy one in a priority list configured by Pedro [D] 67. [D] 55, 57, 59, 60
 
 ### 5.8 Guardrails changing
 
-Pedro edits the base → single service → replicas sync. A local edit is merged into the replica and applies only to the project it refers to, always with Pedro's approval. [D] 19, 36, 37
+Pedro edits the base → storage → each daemon's replica syncs. A local edit is merged into the replica and applies only to the project it refers to, always with Pedro's approval. [D] 19, 36, 37
 
 ## 6. Open
 
@@ -248,7 +254,8 @@ Pedro edits the base → single service → replicas sync. A local edit is merge
 | Concrete adapters: authentication, notification, storages, `SecretStorage` | traits decided |
 | Atomic fencing on NATS: a write under a lost lease refused across keys (candidate: one stream with expected-last-sequence); also the TTL semantics of the chosen NATS version | [P] ADR 0009, ticket 14a spike |
 | Identity and history are local files today: their refusal of an old mandate, and their reach from a new principal on another machine | [P] ticket 15 |
-| The lease service as parent or sibling of the daemon (`waitpid` or a kqueue watch): debate the pros and cons and spike when 14a starts | [P] ticket 14a |
+| LeaseD as parent or sibling of the daemon (`waitpid` or a kqueue watch): debate the pros and cons and spike when 14a starts | [P] ticket 14a |
+| Authentication by mTLS with client certificates, which would take authentication out of the transport; the bearer token stays until then | [P] ADR 0011 |
 | Whether gRPC is ever consolidated into NATS (not proposed for v1) | [P] ADR 0009 |
 | Ticket numbers: 01a, 14a and 14b are lettered to keep blockers-first order; renumber when Pedro approves | [P] |
 | Self evolution and dreaming | out of scope |

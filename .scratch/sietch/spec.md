@@ -20,7 +20,7 @@ From Pedro's point of view, what is missing is:
 
 ## Solution
 
-Sietch is a daemon of its own, with no dependency on Claude Code, built on the `rig` library. At any moment a single daemon is the **principal** and runs the whole runtime: free agents, sessions, loop, tools, guardrails, events and the approval queue. The other daemons are **proxies**: they give access to their machine's local system and stay on hot standby. If the principal goes down, a proxy takes over through the lease, with a new mandate.
+Sietch is a daemon of its own, with no dependency on Claude Code, built on the `rig` library. At any moment a single daemon is the **principal** and acts on the whole runtime: free agents, sessions, loop, tools, guardrails, events and the approval queue. The other daemons are **followers**: they run the same services, give access to their machine's local system through the Proxy service and stay on hot standby. If the principal goes down, a follower takes over through the lease, with a new mandate.
 
 The agents are unique and not tied to any machine. The identity (self and diary) lives in a storage of its own, encrypted by the agent's key, which comes from a `SecretStorage`. The free agent handles queries and events, each with a fresh context. A session exists for an objective, carries a profile (an `agent.md` from the catalog) and ends when the agent proposes it and whoever opened it confirms. Tools arrive through a fixed list (base tools + catalog meta-tools), so as not to break the cache. The guardrails are single and managed by Pedro, and everything that needs him goes to an approval queue that alerts him by notification.
 
@@ -33,17 +33,17 @@ The agents are unique and not tied to any machine. The identity (self and diary)
 4. As Pedro, I want every daemon able to become principal by changing role only, so that no machine is special.
 5. As Pedro, I want exactly one principal at a time, so that no agent ever runs in two places.
 6. As Pedro, I want the principal to renew a lease, so that the others know it is alive.
-7. As Pedro, I want a proxy to take the lease when it expires, following a priority order I configure, so that failover is predictable.
+7. As Pedro, I want a follower to take the lease when it expires, following a priority order I configure, so that failover is predictable.
 8. As Pedro, I want every write from the principal to carry its mandate, so that a stuck former principal cannot corrupt anything.
-9. As Pedro, I want a former principal that comes back to become a proxy, so that it rejoins without conflict.
-10. As Pedro, I want proxies to keep reading the runtime state continuously, so that any of them can take over at once.
+9. As Pedro, I want a former principal that comes back to become a follower, so that it rejoins without conflict.
+10. As Pedro, I want followers to keep reading the runtime state continuously, so that any of them can take over at once.
 11. As Pedro, I want a failover to restore free agents, open sessions, the approval queue and scheduled events, so that work continues where it stopped.
 12. As Pedro, I want the interrupted turn to restart without redoing any interrupted tool, so that no side effect runs twice.
 13. As Pedro, I want to see each daemon's role and mandate, so that I know which one is principal.
 
 ### API and authentication
 14. As Pedro, I want an HTTP API for clients, so that I can talk to the agents from the CLI, nvim or other tools.
-15. As a daemon, I want gRPC between daemons, so that the principal commands a proxy's local system (commands, files, processes, terminals) for a session.
+15. As a daemon, I want the Proxy service over gRPC, so that the principal commands another machine's local system (commands, files, processes, terminals) for a session.
 16. As Pedro, I want streamed answers, so that I see the agent's reply as it is written.
 17. As Pedro, I want authentication behind a trait, so that I can pick mTLS, token or airshell later without changing the core.
 18. As Pedro, I want unauthenticated calls refused, so that nobody else drives my agents.
@@ -91,11 +91,11 @@ The agents are unique and not tied to any machine. The identity (self and diary)
 ### Guardrails
 51. As Pedro, I want a single guardrails service, so that there is one set of rules, as there is one of each agent.
 52. As Pedro, I want to change the base definitions at any time and have them take effect without a restart, so that I manage them dynamically.
-53. As a daemon, I want a local replica of the guardrails, so that I can decide offline.
+53. As a daemon, I want a local replica of the guardrails, so that a decision costs no network round trip.
 54. As Pedro, I want a local edit merged into the replica and applied only to the projects it names, so that project rules are possible.
 55. As Pedro, I want every project rule to need my approval, so that nothing loosens without me.
 56. As Pedro, I want every action decided in code against the base plus the session's project rules, so that the prompt is not the only defence.
-57. As Pedro, I want the principal to check guardrails before dispatching a tool to a proxy, so that the session owning the project is the one responsible.
+57. As Pedro, I want the principal to check guardrails before dispatching a tool to another machine's Proxy service, so that the session owning the project is the one responsible.
 58. As an agent, I want a denied action to come back as a clear refusal, so that I can adjust.
 
 ### Approvals
@@ -108,8 +108,8 @@ The agents are unique and not tied to any machine. The identity (self and diary)
 ### Tools, proxy and catalog
 64. As an agent, I want base tools (read, write, edit, search, list, shell), so that I can work in projects.
 65. As an agent, I want `search_tools` and `call_tool` meta-tools, so that I can use any capability in the catalog without changing the tool list.
-66. As an agent, I want commands run on another machine through its proxy, so that I can work on projects anywhere.
-67. As an agent, I want access through a proxy to that machine's local processes and terminals (tmux, a dev server, a long build), so that I can operate them.
+66. As an agent, I want commands run on another machine through its Proxy service, so that I can work on projects anywhere.
+67. As an agent, I want access through the Proxy service to that machine's local processes and terminals (tmux, a dev server, a long build), so that I can operate them.
 68. As Pedro, I want a single catalog service holding capabilities and profiles, so that there is one index.
 69. As Pedro, I want to be the one who adds and removes catalog entries, so that I control what agents can use.
 70. As an agent, I want to propose a new capability through approval, so that I can ask for what I need.
@@ -143,7 +143,7 @@ The agents are unique and not tied to any machine. The identity (self and diary)
 ### Middleware
 89. As a module author, I want hooks before and after each turn and each tool, so that modules extend the loop without changing it.
 
-### Lease service and daemon kernel (ADR 0009 and 0010)
+### LeaseD and daemon kernel (ADR 0009 and 0011)
 90. As Pedro, I want the lease and the mandate held by a process of its own, so that it stays up when the daemon crashes.
 91. As Pedro, I want that process to notice the daemon dying, by its process exiting or by the lease no longer being renewed, so that a SIGKILL and a hang are both handled.
 92. As Pedro, I want the daemons to share one arbiter that is not a single point of failure, so that failover works when any one machine is down.
@@ -155,20 +155,20 @@ The agents are unique and not tied to any machine. The identity (self and diary)
 ## Implementation Decisions
 
 - **New repo**, with `rig` as a library. `in_a_diet` serves only as a reference; nothing is ported (ADR 0007).
-- **Unique agents**, never duplicated and not tied to any machine. One principal at a time runs the whole runtime; the other daemons are proxies of the local system and stay on hot standby (ADR 0001, 0008).
-- **Failover:** a lease held through the lease service; every write carries the mandate and an old mandate is refused. The one that takes over is the first healthy proxy in a fixed priority list. The free agents, the sessions, the queue and the events are recovered. The interrupted turn restarts without redoing interrupted tools (ADR 0008, 0009).
-- **Lease service:** a process of its own per machine that outlives the daemon, watches its process and its heartbeat, and holds the lease and the mandate. The daemons share a NATS JetStream cluster (3 voters) as arbiter and as the bus for events. A principal that cannot renew its lease stops (ADR 0009).
-- **Daemon kernel and transports:** the daemon receives its config and runs the services registered in it, polling their health; it never depends on a transport, and at first on no agent, and the services are its modules. HTTP is a module of `sietch_transport`, itself a service, that mounts a `tower::Service`. gRPC stays the channel for commanding a proxy (ADR 0010).
+- **Unique agents**, never duplicated and not tied to any machine. One principal at a time acts on the whole runtime; the other daemons are followers and stay on hot standby. Every daemon runs every service, the Proxy service included (ADR 0001, 0008, 0011).
+- **Failover:** a lease held through LeaseD; every write carries the mandate and an old mandate is refused. The one that takes over is the first healthy follower in a fixed priority list. The free agents, the sessions, the queue and the events are recovered. The interrupted turn restarts without redoing interrupted tools (ADR 0008, 0009).
+- **LeaseD:** a process of its own per machine that outlives the daemon, watches its process and its heartbeat, and holds the lease and the mandate. The daemons share a NATS JetStream cluster (3 voters) as arbiter and as the bus for events. A principal that cannot renew its lease stops (ADR 0009).
+- **Daemon kernel and transports:** the daemon receives its config and runs the services registered in it, polling their health. The services are modules of the daemon crate; each composes primitives and chooses its transports. A transport is a primitive, a module of `sietch_transport` (HTTP and gRPC), that mounts a `tower::Service`. The principal commands another machine through the Proxy service over gRPC (ADR 0011).
 - **Three storage layers**, each behind a trait:
   - identity, encrypted by the agent's key;
   - history, through `HistoryWriter` and `HistoryReader` (the local log is the default);
   - runtime state: sessions, queue, scheduled events, lease and mandate, persisted through a state store.
 - **Traits as boundaries:** `Auth`, `SecretStorage`, `IdentityStore`, `HistoryWriter`, `HistoryReader`, the state store under the runtime state, `Notifier`, `EventSource`, `ModelProvider` and `Hook`. In v1 each one has at least one real adapter (for the model, Anthropic only) and one in-memory adapter.
-- **Daemon modules:** Daemon kernel, Transports (HTTP for clients; gRPC is the principal's channel to the proxies), Authentication, Role, Agents, Context, Identity, Guardrails, Approvals, Tools and MCP, Capabilities by objective, Events, Middleware, Observability, Model, History and Subagents.
+- **Daemon modules:** Daemon kernel, Transports (HTTP and gRPC), Authentication, Agents, Context, Identity, Guardrails, Approvals, Tools and MCP, Capabilities by objective, Events, Middleware, Observability, Model, History and Subagents.
 - **Context:** the tool list sent to the model is fixed, with the base tools plus `search_tools` and `call_tool` (ADR 0003). The identity's core sits in the prefix. Diary and history enter only as search results. The free agent builds a fresh context per query or event (ADR 0006). The other layers stay configurable until they are measured.
 - **Identity:** a single, serialized writer per agent. Each write goes to a buffer, is saved as a next version and then applied by transaction; if it fails, there is a rollback, the next version is kept and the case becomes an operational error. The evolutionary history is never deleted. The diary records only with evidence (ADR 0002, 0005).
 - **Guardrails:** a single service with a replica in each daemon. A local edit is merged into the replica and applies only to the project. Every project rule goes through Pedro's approval. The check happens in the principal, before dispatching, against the base plus the session's project rules (ADR 0004).
-- **Catalog:** a single, separate service, with capabilities (tools, skills, subagents) and profiles. Profile and subagent are the same artifact, an `agent.md`. Pedro manages it; the agents propose through the queue.
+- **Catalog:** a single service of the daemon, with capabilities (tools, skills, subagents) and profiles. Profile and subagent are the same artifact, an `agent.md`. Pedro manages it; the agents propose through the queue.
 - **Session:** whoever opens it sends the agent, the objective, the profile and the project. There are several concurrent sessions per agent. The agent proposes the end and whoever opened it confirms; in a session opened by an event, the free agent is the one who confirms. The end triggers an event.
 - **Approvals:** the queue lives in the runtime state. The action waits, but the session can carry on with other things.
 - **Events in v1:** time, message between agents, end of session and external (webhook, file).
@@ -178,18 +178,18 @@ The agents are unique and not tied to any machine. The identity (self and diary)
 
 - **A good test** tests a module's external behavior through its interface, never its internal details. A test must not break when the implementation changes and the behavior does not.
 - **One seam per module**, as Pedro chose. Each module is tested through its public interface, with the traits it depends on swapped for in-memory adapters. The model is a scripted fake. What each module covers:
-  - Lease service: lease, mandate, expiry, priority, former principal coming back as a proxy.
+  - LeaseD: lease, mandate, expiry, priority, former principal coming back as a follower.
   - Identity: next version, transaction, rollback, single writer with concurrent sessions, evidence gate, refusal without a key.
-  - Guardrails: base + project rules, offline replica, local edit that applies only to the project, change without restart.
+  - Guardrails: base + project rules, local replica until the next sync, local edit that applies only to the project, change without restart.
   - Approvals: enqueue, answer from any client, survive failover.
   - Context: tool list fixed across profiles, core in the prefix, fresh context per query.
   - Agents and sessions: open, concurrency, propose and confirm the end, end event.
-  - Tools and MCP: meta-tools, dispatch to the proxy, check before dispatch.
+  - Tools and MCP: meta-tools, dispatch to the Proxy service, check before dispatch.
   - Capabilities: filter by profile, request outside the profile.
   - Events: each kind wakes the right free agent.
   - History: write to the local log, read through search.
   - Observability: the ledger sums what the model fake reports.
-- **Failover**: in the lease service tests, one more test with two daemons in the same process, sharing an in-memory state store.
+- **Failover**: in LeaseD tests, one more test with two daemons in the same process, sharing an in-memory state store.
 - **Prior art:** the `in_a_diet` tests (50, only as a style reference) and those of the `rig` crate. Clippy pedantic and `unsafe_code` forbidden, as in `in_a_diet`.
 
 ## Out of Scope

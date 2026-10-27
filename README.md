@@ -3,9 +3,9 @@
 The body: a runtime of its own where Liet, Duncan and Thufir live outside any harness.
 
 The three agents are unique, never duplicated, and not tied to any machine. One daemon at a time is
-the **principal** and runs the whole runtime: free agents, sessions, the agent loop, tools,
-guardrails, events and the approval queue. The other daemons are **proxies** that give access to
-their machine's local system and stand by to take over if the principal goes down.
+the **principal** and acts on the whole runtime: free agents, sessions, the agent loop, tools,
+guardrails, events and the approval queue. The other daemons are **followers**: they run the same services,
+give access to their machine's local system and stand by to take over if the principal goes down.
 
 ## Status
 
