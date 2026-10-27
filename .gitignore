@@ -1,3 +1,12 @@
 /target
 .env
 .envrc.local
+
+# nix build symlink
+/result
+
+# Local coverage artifacts (CI builds these via `nix build .#coverage`)
+/tarpaulin-report.html
+*.profraw
+lcov.info
+cobertura.xml
