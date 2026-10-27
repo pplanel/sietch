@@ -1,6 +1,6 @@
 # The daemon is a set of routines; the API is one way to reach it
 
-Status: proposed (2026-10-27), for Pedro's review.
+Status: accepted (2026-10-27, PR #5).
 
 The daemon is a long-lived process that runs routines (agents, role, events and so on) under a supervisor. It is not an HTTP server. The core exposes what the daemon can do as an in-process interface (query, state), and each way of reaching it is a thin transport that translates a protocol and holds no logic: HTTP with SSE for clients now; a local socket and others later. A transport authenticates before it calls the core. Adding a transport never changes the core.
 

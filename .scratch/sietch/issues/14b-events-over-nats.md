@@ -4,7 +4,7 @@
 
 **Blocked by:** 12 (Events: time and session end), 14a (Lease service).
 
-**Status:** proposed (needs Pedro's ok on ADR 0009).
+**Status:** ready-for-agent
 
 **Conventions:** follow the "Working on a ticket" section of `CLAUDE.md` and `CONVENTIONS.md`. A new crate or a new dependency only with Pedro's ok (skill `add-dependency`; a new crate follows §17). Gate: `just check` green.
 
