@@ -1,0 +1,81 @@
+name: Release
+
+# Runs on every push to main; ci.yml already checked the same commits on their PR.
+
+on:
+  push:
+    branches:
+      - main
+
+permissions: {}
+
+# Prevent concurrent releases from racing on main
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Semantic Release
+    if: "!startsWith(github.event.head_commit.message, 'chore(version):')"
+    runs-on: sietch-builder
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          # Use a GitHub App token or PAT here if `main` has branch protection enabled
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Use the Mac's Nix
+        run: echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
+
+      - name: Configure Git identity for Cocogitto
+        run: |
+          git config user.name "Pedro Gabriel"
+          git config user.email "pplanel@gmail.com"
+
+      - name: Calculate and Execute Semantic Bump
+        id: bump
+        run: |
+          # Dry-run first so commits like `chore:` or `ci:` exit cleanly without failing CI
+          VERSION=$(nix develop --command cog bump --auto --dry-run 2>/dev/null || true)
+
+          if [ -z "$VERSION" ]; then
+            echo "No releasable commits found since latest tag. Skipping release."
+            echo "released=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Bumping workspace to v$VERSION..."
+          nix develop --command cog bump --auto
+
+          # cog only commits and tags locally; publish both so the release tag
+          # points at the bump commit instead of being created on the old HEAD
+          git push --follow-tags origin HEAD:main
+
+          echo "released=true" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Build Release Binary & Create GitHub Release
+        if: steps.bump.outputs.released == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.bump.outputs.version }}
+        run: |
+          nix build .#default -L
+
+          # The runner is a Mac, so name the archive after what it actually built
+          SYSTEM=$(nix eval --impure --raw --expr builtins.currentSystem)
+          ARCHIVE="sietch-v${VERSION}-${SYSTEM}.tar.gz"
+          tar -czvf "$ARCHIVE" -C result/bin .
+
+          nix develop --command git cliff --latest --strip all > RELEASE_NOTES.md
+
+          gh release create "v${VERSION}" "$ARCHIVE" \
+            --title "v${VERSION}" \
+            --notes-file RELEASE_NOTES.md
