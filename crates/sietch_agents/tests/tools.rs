@@ -285,7 +285,7 @@ async fn hooks_run_around_each_turn_and_each_tool() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-async fn an_action_left_to_pedro_waits_for_his_yes_while_the_others_run() -> anyhow::Result<()> {
+async fn an_action_left_to_pedro_waits_for_his_yes_then_runs() -> anyhow::Result<()> {
     use sietch_approvals::{ApprovalId, Approvals, InMemoryNotifier};
     use sietch_state::State;
 
@@ -340,5 +340,58 @@ async fn an_action_left_to_pedro_waits_for_his_yes_while_the_others_run() -> any
     }));
     assert_eq!(std::fs::read_to_string(&written)?, "x");
     assert_eq!(notifier.sent()[0].why, "writing needs Pedro");
+    assert!(notifier.sent()[0].what.starts_with("write /"));
+    assert!(
+        !notifier.sent()[0].what.contains("\"content\""),
+        "no content is shown"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_calls_of_one_turn_run_in_order() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().canonicalize()?;
+    let file = root.join("plan.md");
+    let rules = json!({"rules": [
+        {"effect": "allow", "actions": ["read", "write"], "under": root}
+    ]})
+    .to_string();
+    let recording = Arc::new(Recording::default());
+    let mut world = world(
+        calling(vec![
+            call(
+                "toolu_1",
+                "write",
+                &json!({"path": file, "content": "first"}),
+            ),
+            call("toolu_2", "read", &json!({"path": file})),
+        ])?,
+        &rules,
+    )
+    .await?;
+    world.agent = world.agent.with_hook(recording.clone());
+
+    ask(&world).await?;
+
+    let tools: Vec<_> = recording
+        .points()
+        .into_iter()
+        .filter(|point| !point.ends_with("turn"))
+        .collect();
+    assert_eq!(
+        tools,
+        [
+            "before write",
+            "after write error=false",
+            "before read",
+            "after read error=false"
+        ]
+    );
+    let requests = world.model.requests();
+    let Some(Message::ToolResults(results)) = requests[1].messages().last() else {
+        anyhow::bail!("the second call should end with the tool results");
+    };
+    assert_eq!(results[1].content, "1\tfirst");
     Ok(())
 }

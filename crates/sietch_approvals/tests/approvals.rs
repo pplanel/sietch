@@ -92,7 +92,7 @@ async fn without_an_answer_in_time_the_asker_stops_waiting() -> anyhow::Result<(
         )
         .await?;
     assert_eq!(answer, Answer::TimedOut);
-    assert_eq!(queue.pending()?.len(), 1, "it stays for Pedro");
+    assert_eq!(queue.pending()?, Vec::new(), "a yes now would run nothing");
     Ok(())
 }
 
@@ -108,6 +108,15 @@ async fn the_queue_survives_a_restart() -> anyhow::Result<()> {
     let pending = restarted.pending()?;
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].id.to_string(), id);
+
+    // Nobody waits for that action after a restart: it expires, and a yes is refused.
+    assert_eq!(restarted.expire_waiting_actions().await?, 1);
+    assert!(matches!(
+        restarted
+            .answer(sietch_approvals::ApprovalId::parse(&id)?, true, None)
+            .await,
+        Err(ApprovalError::Expired(_))
+    ));
     Ok(())
 }
 

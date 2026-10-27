@@ -235,6 +235,20 @@ impl Tools {
         }
     }
 
+    /// What `call` would do, for Pedro to approve: the tool and where it acts (for `shell`, the
+    /// command and its directory), never a file's content.
+    pub async fn describe(&self, call: &ToolCall) -> String {
+        match self.prepare(call).await {
+            Ok(prepared) => match prepared.action() {
+                Action::Run { command, cwd } => {
+                    format!("shell `{command}` in {}", cwd.display())
+                }
+                action => format!("{} {}", call.name, action.path().display()),
+            },
+            Err(error) => format!("{} (unreadable: {error})", call.name),
+        }
+    }
+
     /// Run `call` on the path it really lands on and say how it went. A call that cannot run, or
     /// that fails, comes back as an error result for the model to read; nothing here fails the
     /// turn. It does not judge the call: the agent runs only what [`Self::judge`] allowed.

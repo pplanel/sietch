@@ -396,15 +396,10 @@ impl Answering {
             return Err(self.fail(AgentError::TooManyTurns).await);
         }
         let turn = std::mem::take(&mut self.turn);
-        // The calls of one turn run together, so one waiting for Pedro holds none of the others.
-        let used = futures::future::join_all(
-            turn.tool_calls
-                .iter()
-                .map(|call| self.free_agent.use_tool(self.agent, call)),
-        )
-        .await;
         let mut results = Vec::new();
-        for (call, (result, outcome)) in turn.tool_calls.iter().zip(used) {
+        // In order: a later call may depend on an earlier one, such as a read after a write.
+        for call in &turn.tool_calls {
+            let (result, outcome) = self.free_agent.use_tool(self.agent, call).await;
             let used = HistoryEvent::UsedTool {
                 name: call.name.clone(),
                 input: call.input.clone(),

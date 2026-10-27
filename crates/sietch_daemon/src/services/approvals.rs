@@ -2,7 +2,8 @@
 //!
 //! Over HTTP, `GET /approvals` lists the pending approvals, oldest first, and
 //! `POST /approvals/{id}` with `{"approve": true}` or `{"approve": false, "reason": "..."}`
-//! answers one: 404 when there is no such approval, 409 when it was answered already.
+//! answers one: 404 when there is no such approval, 409 when it was answered already, 410 when
+//! nothing waits for it any more.
 
 use axum::{
     Json, Router,
@@ -81,6 +82,7 @@ fn failure(error: &ApprovalError) -> Response {
     let status = match error {
         ApprovalError::NotFound(_) => StatusCode::NOT_FOUND,
         ApprovalError::AlreadyAnswered(_) => StatusCode::CONFLICT,
+        ApprovalError::Expired(_) => StatusCode::GONE,
         ApprovalError::State(_) | ApprovalError::Key(_) => {
             tracing::error!(error = %error_chain(error), "the approval queue failed");
             StatusCode::INTERNAL_SERVER_ERROR

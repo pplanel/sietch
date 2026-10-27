@@ -4,7 +4,7 @@
 use std::{future::Future, sync::Arc};
 
 use sietch_agents::{Diary, FreeAgent};
-use sietch_approvals::{Approvals, TerminalNotifier};
+use sietch_approvals::{ApprovalError, Approvals, TerminalNotifier};
 use sietch_auth::TokenAuth;
 use sietch_common::SystemClock;
 use sietch_context::Context;
@@ -51,6 +51,9 @@ pub enum DaemonError {
     /// The runtime state could not be loaded.
     #[error("could not load the runtime state")]
     State(#[from] DurableError),
+    /// The approval queue could not be read.
+    #[error("could not read the approval queue")]
+    Approvals(#[from] ApprovalError),
     /// The guardrails base could not be read.
     #[error("could not read the guardrails base {path}")]
     GuardrailsFile {
@@ -107,6 +110,13 @@ impl Daemon {
             Arc::new(SystemClock),
             config.approval_timeout,
         );
+        let expired = approvals.expire_waiting_actions().await?;
+        if expired > 0 {
+            tracing::info!(
+                expired,
+                "expired the actions that waited for Pedro before the restart"
+            );
+        }
         let identity = local_identity(&config.directories);
         let served = Served::resolve(&identity, None).await?;
         let history = LocalHistory::open(data_dir.join("history.jsonl")).await?;

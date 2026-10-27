@@ -7,6 +7,6 @@ mod durable;
 mod key;
 mod state;
 
-pub use durable::{DuckDbDurable, Durable, DurableError, InMemoryDurable, Stored};
+pub use durable::{DuckDbDurable, Durable, DurableError, InMemoryDurable, Loaded, Stored};
 pub use key::{Key, KeyError};
 pub use state::{Expected, Snapshot, State, StateError, Version};

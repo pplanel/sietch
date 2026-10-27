@@ -52,6 +52,9 @@ pub enum Status {
         /// Why.
         reason: String,
     },
+    /// Nobody waits for the answer any more: an action whose asker gave up, or whose daemon
+    /// restarted. Answering it would run nothing, so it cannot be answered.
+    Expired,
 }
 
 /// Something only Pedro can decide.
@@ -92,6 +95,9 @@ pub enum ApprovalError {
     /// The approval was already answered.
     #[error("approval {0} was already answered")]
     AlreadyAnswered(ApprovalId),
+    /// Nobody waits for the approval any more, so answering it would run nothing.
+    #[error("approval {0} expired: nothing waits for it any more")]
+    Expired(ApprovalId),
     /// The runtime state failed.
     #[error("the runtime state failed")]
     State(#[from] StateError),
@@ -128,17 +134,51 @@ impl Approvals {
     }
 
     /// Ask Pedro whether `agent` may do `what`, needed because `why`, and wait for the answer.
-    /// The approval enters the queue and Pedro is alerted; an alert that fails is logged and the
-    /// approval waits all the same.
     ///
     /// # Errors
-    /// [`ApprovalError::State`] when the approval cannot be kept.
+    /// [`ApprovalError::State`] when the approval cannot be kept or read.
     pub async fn ask(
         &self,
         agent: AgentId,
         what: String,
         why: String,
     ) -> Result<Answer, ApprovalError> {
+        let id = self.submit(agent, what, why).await?;
+        let answer = self.wait(id).await?;
+        if answer != Answer::TimedOut {
+            return Ok(answer);
+        }
+        // Nobody will wait any more: expire it, unless Pedro answered at the last moment.
+        match self.settle(id, Status::Expired).await {
+            Ok(()) => Ok(Answer::TimedOut),
+            Err(ApprovalError::AlreadyAnswered(_)) => self.wait(id).await,
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Expire every action still waiting: run when a daemon starts, since no asker survives a
+    /// restart.
+    ///
+    /// # Errors
+    /// [`ApprovalError::State`] when the state fails.
+    pub async fn expire_waiting_actions(&self) -> Result<usize, ApprovalError> {
+        let mut expired = 0;
+        for approval in self.pending()? {
+            if self.settle(approval.id, Status::Expired).await.is_ok() {
+                expired += 1;
+            }
+        }
+        Ok(expired)
+    }
+
+    /// Put `what`, needed because `why`, in Pedro's queue on behalf of `agent`, and alert him;
+    /// its id. An alert that fails is logged and the approval waits all the same.
+    async fn submit(
+        &self,
+        agent: AgentId,
+        what: String,
+        why: String,
+    ) -> Result<ApprovalId, ApprovalError> {
         let approval = Approval {
             id: ApprovalId(Uuid::new_v4()),
             agent,
@@ -147,33 +187,37 @@ impl Approvals {
             asked_at: self.clock.now(),
             status: Status::Pending,
         };
-        let key = approval.id.key()?;
-        self.state.put(&key, &approval, Expected::Absent).await?;
+        self.state
+            .put(&approval.id.key()?, &approval, Expected::Absent)
+            .await?;
         if let Err(error) = self.notifier.notify(&approval).await {
             tracing::warn!(id = %approval.id, error = %error_chain(&error), "the approval waits, but Pedro was not alerted");
         }
+        Ok(approval.id)
+    }
+
+    /// Where approval `id` stands now.
+    fn status(&self, id: ApprovalId) -> Result<Status, ApprovalError> {
+        self.state
+            .snapshot()
+            .get::<Approval>(&id.key()?)?
+            .map(|(approval, _)| approval.status)
+            .ok_or_else(|| ApprovalError::NotFound(id.to_string()))
+    }
+
+    /// Wait for Pedro's answer to approval `id`, at most the queue's timeout.
+    async fn wait(&self, id: ApprovalId) -> Result<Answer, ApprovalError> {
         let mut watching = self.state.clone();
         let wait = async {
             loop {
-                match watching.snapshot().get::<Approval>(&key)? {
-                    Some((
-                        Approval {
-                            status: Status::Approved,
-                            ..
-                        },
-                        _,
-                    )) => return Ok(Answer::Approved),
-                    Some((
-                        Approval {
-                            status: Status::Refused { reason },
-                            ..
-                        },
-                        _,
-                    )) => {
-                        return Ok(Answer::Refused(reason));
-                    }
-                    Some(_) => {}
-                    None => return Err(ApprovalError::NotFound(approval.id.to_string())),
+                // Read, then wait for the next change: a change between the two wakes the wait,
+                // since `changed` compares with the last snapshot this handle saw.
+                watching.mark_seen();
+                match self.status(id)? {
+                    Status::Approved => return Ok(Answer::Approved),
+                    Status::Refused { reason } => return Ok(Answer::Refused(reason)),
+                    Status::Expired => return Ok(Answer::TimedOut),
+                    Status::Pending => {}
                 }
                 watching.changed().await?;
             }
@@ -207,6 +251,7 @@ impl Approvals {
     /// # Errors
     /// [`ApprovalError::NotFound`] when there is no such approval;
     /// [`ApprovalError::AlreadyAnswered`] when it was answered before;
+    /// [`ApprovalError::Expired`] when nothing waits for it any more;
     /// [`ApprovalError::State`] when the answer cannot be kept.
     pub async fn answer(
         &self,
@@ -214,22 +259,32 @@ impl Approvals {
         approve: bool,
         reason: Option<String>,
     ) -> Result<(), ApprovalError> {
-        let key = id.key()?;
-        let (mut approval, version) = self
-            .state
-            .snapshot()
-            .get::<Approval>(&key)?
-            .ok_or_else(|| ApprovalError::NotFound(id.to_string()))?;
-        if approval.status != Status::Pending {
-            return Err(ApprovalError::AlreadyAnswered(id));
-        }
-        approval.status = if approve {
+        let status = if approve {
             Status::Approved
         } else {
             Status::Refused {
                 reason: reason.unwrap_or_else(|| "Pedro said no".to_owned()),
             }
         };
+        self.settle(id, status).await
+    }
+
+    /// Move approval `id` from pending to `status`, only if it is still pending.
+    async fn settle(&self, id: ApprovalId, status: Status) -> Result<(), ApprovalError> {
+        let key = id.key()?;
+        let (mut approval, version) = self
+            .state
+            .snapshot()
+            .get::<Approval>(&key)?
+            .ok_or_else(|| ApprovalError::NotFound(id.to_string()))?;
+        match approval.status {
+            Status::Pending => {}
+            Status::Expired => return Err(ApprovalError::Expired(id)),
+            Status::Approved | Status::Refused { .. } => {
+                return Err(ApprovalError::AlreadyAnswered(id));
+            }
+        }
+        approval.status = status;
         match self.state.put(&key, &approval, Expected::At(version)).await {
             Err(StateError::Conflict { .. }) => Err(ApprovalError::AlreadyAnswered(id)),
             other => other.map(drop).map_err(ApprovalError::from),

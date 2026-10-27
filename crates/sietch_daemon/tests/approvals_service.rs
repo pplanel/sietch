@@ -100,3 +100,33 @@ async fn pedro_lists_and_answers_what_waits_for_him() -> anyhow::Result<()> {
     assert_eq!(empty, json!([]));
     Ok(())
 }
+
+#[tokio::test]
+async fn an_approval_nobody_waits_for_cannot_be_answered() -> anyhow::Result<()> {
+    let notifier = Arc::new(InMemoryNotifier::default());
+    let approvals = Approvals::new(
+        State::start(),
+        notifier.clone(),
+        Arc::new(FixedClock::at(Timestamp::from_unix_millis(0))),
+        Duration::from_millis(1),
+    );
+    let router = router(&approvals);
+    let answer = approvals
+        .ask(
+            AgentId::Liet,
+            "shell `rm -r build`".into(),
+            "Pedro decides".into(),
+        )
+        .await?;
+    assert_eq!(answer, Answer::TimedOut);
+    let id = notifier
+        .sent()
+        .first()
+        .map(|approval| approval.id.to_string())
+        .ok_or_else(|| anyhow::anyhow!("Pedro should have been alerted"))?;
+
+    let (status, _) = send(&router, post(&id, &json!({"approve": true}))?).await?;
+
+    assert_eq!(status, StatusCode::GONE);
+    Ok(())
+}
