@@ -140,8 +140,26 @@ impl GuardrailsService {
                 "every project rule needs Pedro's approval".into(),
             )
             .await?;
-        let key = Key::parse(&format!("{PROPOSALS}/{id}"))?;
-        self.state.put(&key, &proposal, Expected::Absent).await?;
+        let kept = match Key::parse(&format!("{PROPOSALS}/{id}")) {
+            Ok(key) => self
+                .state
+                .put(&key, &proposal, Expected::Absent)
+                .await
+                .map(drop)
+                .map_err(GuardrailsServiceError::from),
+            Err(error) => Err(error.into()),
+        };
+        if let Err(error) = kept {
+            // Without the proposal, a yes would apply nothing: close the approval now.
+            if let Err(closing) = self
+                .approvals
+                .answer(id, false, Some("the proposal could not be kept".into()))
+                .await
+            {
+                tracing::error!(%id, error = %error_chain(&closing), "could not close an approval whose proposal was lost");
+            }
+            return Err(error);
+        }
         Ok(id)
     }
 }
@@ -169,21 +187,22 @@ impl Service for GuardrailsService {
         supervisor.ready();
         let mut changes = self.state.clone();
         let mut beats = tokio::time::interval(supervisor.heartbeat());
+        let mut health = Health::up();
         loop {
             tokio::select! {
                 () = cancel.cancelled() => return Ok(()),
                 seen = changes.changed() => {
                     seen.map_err(ServiceError::new)?;
-                    let health = match self.sync().await {
+                    health = match self.sync().await {
                         Ok(()) => Health::up(),
                         Err(error) => {
                             tracing::warn!(error = %error_chain(&error), "could not sync the guardrails; deciding from the replica");
                             Health::degraded("the replica could not be synced")
                         }
                     };
-                    supervisor.health(health);
+                    supervisor.health(health.clone());
                 }
-                _ = beats.tick() => supervisor.health(Health::up()),
+                _ = beats.tick() => supervisor.health(health.clone()),
             }
         }
     }
@@ -196,6 +215,9 @@ async fn show(Shared(service): Shared<GuardrailsService>) -> Response {
 }
 
 async fn replace(Shared(service): Shared<GuardrailsService>, Json(base): Json<Base>) -> Response {
+    if let Some(problem) = base.rules.iter().find_map(sietch_guardrails::Rule::problem) {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": problem}))).into_response();
+    }
     let written = match Key::parse(BASE) {
         Ok(key) => service
             .state
@@ -204,9 +226,20 @@ async fn replace(Shared(service): Shared<GuardrailsService>, Json(base): Json<Ba
             .map_err(GuardrailsServiceError::from),
         Err(error) => Err(error.into()),
     };
-    match written.map(drop).and(service.sync().await) {
+    if let Err(error) = written {
+        return failure(&error);
+    }
+    match service.sync().await {
         Ok(()) => Json(json!({"rules": base.rules.len()})).into_response(),
-        Err(error) => failure(&error),
+        // The base is kept; the replica catches up on the next sync.
+        Err(error) => {
+            tracing::warn!(error = %error_chain(&error), "kept the base, but could not sync the replica");
+            (
+                StatusCode::ACCEPTED,
+                Json(json!({"rules": base.rules.len(), "synced": false})),
+            )
+                .into_response()
+        }
     }
 }
 
@@ -214,12 +247,8 @@ async fn propose(
     Shared(service): Shared<GuardrailsService>,
     Json(proposal): Json<ProjectRule>,
 ) -> Response {
-    if !proposal.project.is_absolute() {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"error": "the project must be an absolute path"})),
-        )
-            .into_response();
+    if let Some(problem) = proposal.problem() {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": problem}))).into_response();
     }
     match service.propose(proposal).await {
         Ok(id) => (StatusCode::ACCEPTED, Json(json!({"approval": id}))).into_response(),

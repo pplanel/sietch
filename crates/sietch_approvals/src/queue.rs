@@ -176,10 +176,14 @@ impl Approvals {
     pub async fn expire_waiting_actions(&self) -> Result<usize, ApprovalError> {
         let mut expired = 0;
         for approval in self.pending()? {
-            if approval.kind == Kind::Action
-                && self.settle(approval.id, Status::Expired).await.is_ok()
-            {
-                expired += 1;
+            if approval.kind != Kind::Action {
+                continue;
+            }
+            match self.settle(approval.id, Status::Expired).await {
+                Ok(()) => expired += 1,
+                // Answered in the meantime: nothing to expire.
+                Err(ApprovalError::AlreadyAnswered(_) | ApprovalError::Expired(_)) => {}
+                Err(error) => return Err(error),
             }
         }
         Ok(expired)

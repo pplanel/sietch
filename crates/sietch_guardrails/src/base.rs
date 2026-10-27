@@ -72,6 +72,27 @@ pub struct ProjectRule {
     pub rule: Rule,
 }
 
+impl ProjectRule {
+    /// Why the rule cannot be kept, if it cannot: its project must be an absolute, normalized
+    /// path below the root, so a project rule never applies everywhere.
+    #[must_use]
+    pub fn problem(&self) -> Option<String> {
+        let normalized = !self.project.components().any(|part| {
+            matches!(
+                part,
+                std::path::Component::ParentDir | std::path::Component::CurDir
+            )
+        });
+        if !self.project.is_absolute() || !normalized || self.project.parent().is_none() {
+            return Some(format!(
+                "{} is not a project root: it must be an absolute, normalized path below /",
+                self.project.display()
+            ));
+        }
+        self.rule.problem()
+    }
+}
+
 /// The base of rules, as it is written and kept: `{"rules": [...]}`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -133,17 +154,27 @@ impl Guardrails {
         &self.projects
     }
 
-    /// The decision for `action`. The rules of the project the action falls in come first, as
-    /// Pedro approved them for it; then the base. The first rule that matches decides; when none
-    /// does, Pedro decides.
+    /// The decision for `action`. The base's `deny` rules come first, since they are hard
+    /// definitions no project loosens; then the rules of the project the action falls in, as
+    /// Pedro approved them for it; then the rest of the base. The first rule that matches
+    /// decides; when none does, Pedro decides.
     #[must_use]
     pub fn decide(&self, action: &Action) -> Decision {
         let path = action.path();
-        self.projects
+        let (denies, rest): (Vec<&Rule>, Vec<&Rule>) = self
+            .base
+            .rules
+            .iter()
+            .partition(|rule| rule.effect == Effect::Deny);
+        let projects = self
+            .projects
             .iter()
             .filter(|project| path.is_absolute() && path.starts_with(&project.project))
-            .map(|project| &project.rule)
-            .chain(&self.base.rules)
+            .map(|project| &project.rule);
+        denies
+            .into_iter()
+            .chain(projects)
+            .chain(rest)
             .find(|rule| rule.matches(action))
             .map_or_else(
                 || Decision::Ask(format!("no rule covers this {}", action.kind())),
@@ -196,6 +227,25 @@ impl From<Guardrails> for Replica {
 }
 
 impl Rule {
+    /// Why the rule cannot be kept as written, if it cannot: a relative `under` would never
+    /// match, and an empty `command` would match every command.
+    #[must_use]
+    pub fn problem(&self) -> Option<String> {
+        if let Some(under) = &self.under
+            && !under.is_absolute()
+        {
+            return Some(format!("{} is not an absolute path", under.display()));
+        }
+        if self
+            .command
+            .as_ref()
+            .is_some_and(|command| command.trim().is_empty())
+        {
+            return Some("the command is empty".into());
+        }
+        None
+    }
+
     fn matches(&self, action: &Action) -> bool {
         let kind = self.actions.is_empty() || self.actions.contains(&action.kind());
         let under = self.under.as_ref().is_none_or(|root| {

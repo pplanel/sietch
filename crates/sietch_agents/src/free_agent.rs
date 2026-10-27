@@ -12,7 +12,7 @@ use sietch_model::{
 use sietch_observability::{Observability, ObservabilityError};
 use sietch_tools::Tools;
 
-use crate::{Diary, Hook, Verdict, middleware::GuardrailsHook};
+use crate::{Diary, Hook, Verdict, middleware::guard};
 
 /// The most model calls one answer may take; a loop of tools past it is cut.
 const MAX_TURNS: usize = 32;
@@ -268,10 +268,15 @@ impl FreeAgent {
     /// Run `call` through the hooks and the tools: the result for the model and how it went.
     async fn use_tool(&self, agent: AgentId, call: &ToolCall) -> (ToolResult, ToolOutcome) {
         let mut refusal = None;
-        if let Some(tools) = &self.tools {
-            let guardrails = GuardrailsHook::new(tools.clone(), self.approvals.clone());
-            if let Verdict::Refuse(reason) = guardrails.before_tool(agent, call).await {
-                refusal = Some(reason);
+        let mut prepared = None;
+        if let Some(tools) = self
+            .tools
+            .as_ref()
+            .filter(|_| Tools::is_base_tool(&call.name))
+        {
+            match guard(tools, self.approvals.as_ref(), agent, call).await {
+                Ok(ready) => prepared = Some(ready),
+                Err(reason) => refusal = Some(reason),
             }
         }
         for hook in self.hooks.iter().filter(|_| refusal.is_none()) {
@@ -281,13 +286,11 @@ impl FreeAgent {
             }
         }
         let diary = self.diary.as_ref().filter(|_| Diary::handles(&call.name));
-        let (result, outcome) = match (refusal, diary, &self.tools) {
-            (Some(reason), _, _) => (refused(call, reason.clone()), ToolOutcome::Refused(reason)),
-            (None, Some(diary), _) => ran(diary.run(agent, call).await),
-            (None, None, Some(tools)) if Tools::is_base_tool(&call.name) => {
-                ran(tools.run(call).await)
-            }
-            (None, None, _) => {
+        let (result, outcome) = match (refusal, prepared, diary, &self.tools) {
+            (Some(reason), ..) => (refused(call, reason.clone()), ToolOutcome::Refused(reason)),
+            (None, Some(prepared), _, Some(tools)) => ran(tools.run_prepared(prepared).await),
+            (None, None, Some(diary), _) => ran(diary.run(agent, call).await),
+            (None, ..) => {
                 let reason = format!("this agent has no tool named {}", call.name);
                 (refused(call, reason.clone()), ToolOutcome::Refused(reason))
             }

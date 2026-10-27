@@ -104,6 +104,30 @@ impl DuckDbConnection {
         .await
     }
 
+    /// Run `statements`, each with its parameters, in one transaction: all of them or none.
+    ///
+    /// # Errors
+    /// [`StorageError::Operation`] when `DuckDB` refuses one of them; none is then applied.
+    pub async fn execute_all(
+        &self,
+        statements: Vec<(String, Vec<SqlValue>)>,
+    ) -> Result<(), StorageError> {
+        self.run(move |connection| {
+            connection.execute_batch("BEGIN TRANSACTION")?;
+            for (sql, params) in statements {
+                if let Err(error) = connection.execute(
+                    &sql,
+                    duckdb::params_from_iter(params.into_iter().map(Value::from)),
+                ) {
+                    connection.execute_batch("ROLLBACK")?;
+                    return Err(error);
+                }
+            }
+            connection.execute_batch("COMMIT")
+        })
+        .await
+    }
+
     /// Run the query `sql` with `params` bound to its `?`s, and return its rows.
     ///
     /// # Errors

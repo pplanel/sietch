@@ -8,7 +8,7 @@ use sietch_approvals::{Answer, Approvals};
 use sietch_common::{AgentId, error_chain};
 use sietch_guardrails::Decision;
 use sietch_model::{CallReport, ToolCall, ToolResult};
-use sietch_tools::Tools;
+use sietch_tools::{Prepared, Tools};
 
 /// What a hook says about a tool call before it runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,58 +48,40 @@ pub trait Hook: Send + Sync + fmt::Debug {
     }
 }
 
-/// The guardrails as a hook: each base tool call is judged before it runs.
-///
-/// The judgement is on where the call really lands. The agent runs this hook ahead of every
-/// other whenever it has tools, so tools never run unguarded. What only Pedro can decide goes to
-/// the approval queue and waits for his answer; without a queue, it is refused.
-#[derive(Debug, Clone)]
-pub struct GuardrailsHook {
-    tools: Tools,
-    approvals: Option<Approvals>,
-}
-
-impl GuardrailsHook {
-    /// The hook judging calls to `tools` with their guardrails, asking Pedro through `approvals`.
-    #[must_use]
-    pub const fn new(tools: Tools, approvals: Option<Approvals>) -> Self {
-        Self { tools, approvals }
-    }
-
-    async fn ask(&self, agent: AgentId, call: &ToolCall, reason: String) -> Verdict {
-        let Some(approvals) = &self.approvals else {
-            return Verdict::Refuse(format!(
-                "needs Pedro's approval, which cannot be asked here: {reason}"
-            ));
-        };
-        let what = self.tools.describe(call).await;
-        match approvals.ask(agent, what, reason).await {
-            Ok(Answer::Approved) => Verdict::Proceed,
-            Ok(Answer::Refused(why)) => Verdict::Refuse(format!("Pedro refused: {why}")),
-            Ok(Answer::TimedOut) => {
-                Verdict::Refuse("Pedro did not answer in time; it waits in his queue".into())
-            }
-            Err(error) => Verdict::Refuse(format!("could not ask Pedro: {}", error_chain(&error))),
-        }
-    }
-}
-
-impl Hook for GuardrailsHook {
-    fn before_tool<'a>(&'a self, agent: AgentId, call: &'a ToolCall) -> BoxFuture<'a, Verdict> {
-        async move {
-            // The guardrails judge actions on a machine; the agent's own tools, such as its
-            // diary, are not such actions.
-            if !Tools::is_base_tool(&call.name) {
-                return Verdict::Proceed;
-            }
-            match self.tools.judge(call).await {
-                Decision::Allow => Verdict::Proceed,
-                Decision::Deny(reason) => {
-                    Verdict::Refuse(format!("refused by the guardrails: {reason}"))
+/// The guardrails, run by the agent's loop ahead of every hook for each base tool call: the call
+/// is prepared once (its path resolved), judged, and, when only Pedro
+/// can decide, put to him through `approvals` with the very action that will run. What comes
+/// back is the call to run, or why it may not.
+pub async fn guard(
+    tools: &Tools,
+    approvals: Option<&Approvals>,
+    agent: AgentId,
+    call: &ToolCall,
+) -> Result<Prepared, String> {
+    let prepared = tools
+        .prepare(call)
+        .await
+        .map_err(|error| format!("refused by the guardrails: {error}"))?;
+    match tools.judge_prepared(&prepared) {
+        Decision::Allow => Ok(prepared),
+        Decision::Deny(reason) => Err(format!("refused by the guardrails: {reason}")),
+        Decision::Ask(reason) => {
+            let Some(approvals) = approvals else {
+                return Err(format!(
+                    "needs Pedro's approval, which cannot be asked here: {reason}"
+                ));
+            };
+            match approvals
+                .ask(agent, Tools::describe(&prepared), reason)
+                .await
+            {
+                Ok(Answer::Approved) => Ok(prepared),
+                Ok(Answer::Refused(why)) => Err(format!("Pedro refused: {why}")),
+                Ok(Answer::TimedOut) => {
+                    Err("Pedro did not answer in time; the action was not taken".into())
                 }
-                Decision::Ask(reason) => self.ask(agent, call, reason).await,
+                Err(error) => Err(format!("could not ask Pedro: {}", error_chain(&error))),
             }
         }
-        .boxed()
     }
 }
