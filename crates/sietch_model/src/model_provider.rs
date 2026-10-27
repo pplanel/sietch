@@ -3,6 +3,8 @@ use std::fmt;
 use futures::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 
+use crate::{Message, NativeTurn, ToolCall, ToolSpec};
+
 /// Any error a provider reports as the cause of a failure.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -16,11 +18,13 @@ pub trait ModelProvider: Send + Sync + fmt::Debug {
     fn stream(&self, request: ModelRequest) -> ModelStream;
 }
 
-/// What one call asks the model.
+/// What one call asks the model: the stable prefix, the tools offered, and the conversation so
+/// far, whose last message is the one to answer.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ModelRequest {
     system: Option<String>,
-    prompt: String,
+    tools: Vec<ToolSpec>,
+    messages: Vec<Message>,
 }
 
 impl ModelRequest {
@@ -29,7 +33,8 @@ impl ModelRequest {
     pub fn new(prompt: impl Into<String>) -> Self {
         Self {
             system: None,
-            prompt: prompt.into(),
+            tools: Vec::new(),
+            messages: vec![Message::User(prompt.into())],
         }
     }
 
@@ -41,16 +46,37 @@ impl ModelRequest {
         self
     }
 
+    /// This call offering `tools`. They come first in the cached prefix, so they never change
+    /// from one call to the next (ADR 0003).
+    #[must_use]
+    pub fn with_tools(mut self, tools: Vec<ToolSpec>) -> Self {
+        self.tools = tools;
+        self
+    }
+
+    /// This call with `message` added at the end of the conversation.
+    #[must_use]
+    pub fn then(mut self, message: Message) -> Self {
+        self.messages.push(message);
+        self
+    }
+
     /// The stable prefix, if the call has one.
     #[must_use]
     pub fn system(&self) -> Option<&str> {
         self.system.as_deref()
     }
 
-    /// The user message.
+    /// The tools offered.
     #[must_use]
-    pub fn prompt(&self) -> &str {
-        &self.prompt
+    pub fn tools(&self) -> &[ToolSpec] {
+        &self.tools
+    }
+
+    /// The conversation, oldest first.
+    #[must_use]
+    pub fn messages(&self) -> &[Message] {
+        &self.messages
     }
 }
 
@@ -59,7 +85,8 @@ impl fmt::Debug for ModelRequest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ModelRequest")
             .field("system_bytes", &self.system.as_ref().map(String::len))
-            .field("prompt", &self.prompt)
+            .field("tools", &self.tools.len())
+            .field("messages", &self.messages)
             .finish()
     }
 }
@@ -71,6 +98,11 @@ pub enum ModelEvent {
     Text(String),
     /// A fragment of the summarized reasoning.
     Reasoning(String),
+    /// A complete call to a tool, which the caller runs and answers in the next call.
+    ToolCall(ToolCall),
+    /// The provider's own encoding of the whole turn, to replay in the next call. Comes just
+    /// before [`Self::Finished`], when the provider has one.
+    Native(NativeTurn),
     /// The reply ended; what the call consumed and reasoned. Always the last event of a reply that
     /// did not fail.
     Finished(CallReport),
