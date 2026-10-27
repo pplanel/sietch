@@ -217,6 +217,15 @@ impl Tools {
         ]
     }
 
+    /// Whether `name` is one of the base tools.
+    #[must_use]
+    pub fn is_base_tool(name: &str) -> bool {
+        matches!(
+            name,
+            "read" | "write" | "edit" | "list" | "search" | "shell"
+        )
+    }
+
     /// What the guardrails say about `call`, judged on where its path really lands, symlinks
     /// followed. A call that cannot be read or resolved is refused.
     pub async fn judge(&self, call: &ToolCall) -> Decision {

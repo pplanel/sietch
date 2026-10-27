@@ -1,7 +1,8 @@
-use std::{fmt, string::FromUtf8Error, sync::Arc};
+use std::{collections::HashMap, fmt, string::FromUtf8Error, sync::Arc};
 
-use sietch_common::AgentId;
+use sietch_common::{AgentId, Timestamp};
 use sietch_secrets::{AgentKey, OpenError, SealError, SecretError, SecretStorage};
+use tokio::sync::Mutex;
 
 use crate::{IdentityStore, Part, StoreError};
 
@@ -11,6 +12,66 @@ use crate::{IdentityStore, Part, StoreError};
 pub struct Identity {
     store: Arc<dyn IdentityStore>,
     secrets: Arc<dyn SecretStorage>,
+    /// One writer per agent: concurrent writes to an agent's identity wait their turn.
+    writers: Arc<HashMap<AgentId, Mutex<()>>>,
+}
+
+/// A version of a part of an agent's identity. Every change makes the next one; none is ever
+/// deleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Version(pub u64);
+
+impl fmt::Display for Version {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "v{}", self.0)
+    }
+}
+
+/// An entry for an agent's diary: what happened, and the evidence that it did. The diary only
+/// records with evidence (ADR 0005).
+#[derive(Clone, PartialEq, Eq)]
+pub struct DiaryEntry {
+    text: String,
+    evidence: String,
+}
+
+impl fmt::Debug for DiaryEntry {
+    /// The diary is private, so only the sizes are shown.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DiaryEntry")
+            .field("text_bytes", &self.text.len())
+            .field("evidence_bytes", &self.evidence.len())
+            .finish()
+    }
+}
+
+/// Why a diary entry was refused.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DiaryError {
+    /// The entry says nothing.
+    #[error("the entry is blank")]
+    Blank,
+    /// The entry has no evidence; the diary records only what happened.
+    #[error("the entry has no evidence")]
+    NoEvidence,
+}
+
+impl DiaryEntry {
+    /// The entry `text`, backed by `evidence`.
+    ///
+    /// # Errors
+    /// [`DiaryError::Blank`] when `text` is blank; [`DiaryError::NoEvidence`] when `evidence`
+    /// is.
+    pub fn new(text: impl Into<String>, evidence: impl Into<String>) -> Result<Self, DiaryError> {
+        let (text, evidence) = (text.into(), evidence.into());
+        if text.trim().is_empty() {
+            return Err(DiaryError::Blank);
+        }
+        if evidence.trim().is_empty() {
+            return Err(DiaryError::NoEvidence);
+        }
+        Ok(Self { text, evidence })
+    }
 }
 
 /// The part of an agent's identity that is always in its context. In v1 it is the agent's self,
@@ -92,13 +153,33 @@ pub enum IdentityError {
     /// The agent already has an identity, and importing again would replace it.
     #[error("{agent} already has an identity; an import would replace it")]
     AlreadyImported { agent: AgentId },
+    /// The next version was saved, but applying it failed: the identity is as it was, and the
+    /// next version stays kept. An operational error.
+    #[error("{agent}'s {version} was saved but could not be applied")]
+    Apply {
+        agent: AgentId,
+        version: Version,
+        #[source]
+        source: StoreError,
+    },
+    /// No such version is kept.
+    #[error("{agent} has no {version}")]
+    NoVersion { agent: AgentId, version: Version },
 }
 
 impl Identity {
     /// The identity kept in `store`, sealed with the keys `secrets` gives.
     #[must_use]
     pub fn new(store: Arc<dyn IdentityStore>, secrets: Arc<dyn SecretStorage>) -> Self {
-        Self { store, secrets }
+        let writers = AgentId::ALL
+            .iter()
+            .map(|&agent| (agent, Mutex::new(())))
+            .collect();
+        Self {
+            store,
+            secrets,
+            writers: Arc::new(writers),
+        }
     }
 
     /// The core of `agent`.
@@ -143,9 +224,188 @@ impl Identity {
         let core = seal(import.core)?;
         // The core goes last: it is what marks the import complete, so an interrupted import can
         // simply be run again.
+        self.store
+            .write_version(agent, Part::Diary, 1, diary.clone())
+            .await?;
+        self.store
+            .write_version(agent, Part::Core, 1, core.clone())
+            .await?;
         self.store.write(agent, Part::Diary, diary).await?;
         self.store.write(agent, Part::Core, core).await?;
         Ok(())
+    }
+
+    /// Add `entry` to the diary of `agent`, at `at`, through the versioned write.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::core`] for opening the diary, and [`IdentityError::Apply`] when the next
+    /// version was saved but not applied.
+    pub async fn write_diary(
+        &self,
+        agent: AgentId,
+        entry: DiaryEntry,
+        at: Timestamp,
+    ) -> Result<Version, IdentityError> {
+        let _writer = self.writer(agent).await;
+        let key = self.key(agent).await?;
+        let diary = self
+            .open(agent, &key, Part::Diary)
+            .await?
+            .unwrap_or_default();
+        let added = format!(
+            "{diary}\n\n## {}\n\n{}\n\nEvidence: {}\n",
+            at.unix_millis(),
+            entry.text.trim(),
+            entry.evidence.trim()
+        );
+        self.change(agent, &key, Part::Diary, &added).await
+    }
+
+    /// The diary entries of `agent` holding every word of `query`, ignoring case, at most
+    /// `limit` of them, the latest first.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::core`].
+    pub async fn search_diary(
+        &self,
+        agent: AgentId,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<String>, IdentityError> {
+        let key = self.key(agent).await?;
+        let diary = self
+            .open(agent, &key, Part::Diary)
+            .await?
+            .unwrap_or_default();
+        let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+        Ok(diary
+            .rsplit("\n## ")
+            .filter(|entry| {
+                let entry = entry.to_lowercase();
+                !words.is_empty() && words.iter().all(|word| entry.contains(word))
+            })
+            .take(limit)
+            .map(|entry| entry.trim().to_owned())
+            .collect())
+    }
+
+    /// Change `agent`'s core to `core`, through the versioned write. Self evolution, a process
+    /// apart from sessions, writes the self through this.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::write_diary`].
+    pub async fn write_core(&self, agent: AgentId, core: &str) -> Result<Version, IdentityError> {
+        let _writer = self.writer(agent).await;
+        let key = self.key(agent).await?;
+        self.change(agent, &key, Part::Core, core).await
+    }
+
+    /// The versions of `agent`'s core, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// [`IdentityError::Store`] when the storage fails.
+    pub async fn core_versions(&self, agent: AgentId) -> Result<Vec<Version>, IdentityError> {
+        Ok(self
+            .store
+            .versions(agent, Part::Core)
+            .await?
+            .into_iter()
+            .map(Version)
+            .collect())
+    }
+
+    /// Bring `agent`'s core back to `version`: its text becomes the next version, so nothing in
+    /// between is lost.
+    ///
+    /// # Errors
+    ///
+    /// [`IdentityError::NoVersion`] when that version is not kept; as [`Self::write_diary`]
+    /// otherwise.
+    pub async fn roll_back_core(
+        &self,
+        agent: AgentId,
+        version: Version,
+    ) -> Result<Version, IdentityError> {
+        let _writer = self.writer(agent).await;
+        let key = self.key(agent).await?;
+        let sealed = self
+            .store
+            .read_version(agent, Part::Core, version.0)
+            .await?
+            .ok_or(IdentityError::NoVersion { agent, version })?;
+        let text = unseal(agent, &key, &sealed)?;
+        self.change(agent, &key, Part::Core, &text).await
+    }
+
+    /// Write `text` as `part` of `agent` (ADR 0005): it is saved as the next version, then
+    /// applied. If applying fails, the identity stays as it was and the next version stays kept.
+    /// The caller holds the agent's writer.
+    async fn change(
+        &self,
+        agent: AgentId,
+        key: &AgentKey,
+        part: Part,
+        text: &str,
+    ) -> Result<Version, IdentityError> {
+        let mut latest = self
+            .store
+            .versions(agent, part)
+            .await?
+            .last()
+            .copied()
+            .unwrap_or(0);
+        if latest == 0 {
+            // An identity from before versions: keep what it holds now as the first one.
+            if let Some(current) = self.store.read(agent, part).await? {
+                self.store.write_version(agent, part, 1, current).await?;
+                latest = 1;
+            }
+        }
+        let next = Version(latest + 1);
+        let sealed = key
+            .seal(text.as_bytes())
+            .map_err(|source| IdentityError::Encrypt { agent, source })?;
+        self.store
+            .write_version(agent, part, next.0, sealed.clone())
+            .await?;
+        self.store
+            .write(agent, part, sealed)
+            .await
+            .map_err(|source| {
+                tracing::error!(%agent, version = %next, error = %source, "an identity version was saved but not applied");
+                IdentityError::Apply {
+                    agent,
+                    version: next,
+                    source,
+                }
+            })?;
+        Ok(next)
+    }
+
+    /// The text of `part` of `agent`, if any was written.
+    async fn open(
+        &self,
+        agent: AgentId,
+        key: &AgentKey,
+        part: Part,
+    ) -> Result<Option<String>, IdentityError> {
+        self.store
+            .read(agent, part)
+            .await?
+            .map(|sealed| unseal(agent, key, &sealed))
+            .transpose()
+    }
+
+    /// Wait for `agent`'s writer. Every agent has one, built in [`Self::new`].
+    async fn writer(&self, agent: AgentId) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        match self.writers.get(&agent) {
+            Some(writer) => Some(writer.lock().await),
+            None => None,
+        }
     }
 
     async fn key(&self, agent: AgentId) -> Result<AgentKey, IdentityError> {
@@ -154,6 +414,14 @@ impl Identity {
             .await
             .map_err(|source| IdentityError::Key { agent, source })
     }
+}
+
+/// The text sealed in `sealed`, opened with `agent`'s `key`.
+fn unseal(agent: AgentId, key: &AgentKey, sealed: &[u8]) -> Result<String, IdentityError> {
+    let plain = key
+        .open(sealed)
+        .map_err(|source| IdentityError::Decrypt { agent, source })?;
+    String::from_utf8(plain).map_err(|source| IdentityError::NotText { agent, source })
 }
 
 #[cfg(test)]
@@ -226,7 +494,8 @@ mod tests {
 
         let stored = world.store.stored();
 
-        assert_eq!(stored.len(), 2);
+        // The core and the diary, each current and as its first version.
+        assert_eq!(stored.len(), 4);
         assert!(!holds(&stored, "I am Liet."));
         assert!(!holds(&stored, "a private moment"));
     }

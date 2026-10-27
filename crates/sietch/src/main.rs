@@ -6,7 +6,7 @@ use anyhow::Context as _;
 use clap::{Parser, Subcommand};
 use sietch_common::AgentId;
 use sietch_daemon::{Config, Daemon, Directories, local_identity, start_logging};
-use sietch_identity::Import;
+use sietch_identity::{Import, Version};
 use sietch_secrets::KeyFiles;
 
 /// The sietch daemon: the body where Liet, Duncan and Thufir live.
@@ -32,6 +32,15 @@ enum Command {
         #[arg(long)]
         moments_file: PathBuf,
     },
+    /// List the versions of an agent's self, oldest first. None is ever deleted.
+    SelfVersions { agent: AgentId },
+    /// Bring an agent's self back to an earlier version. That text becomes the next version, so
+    /// nothing in between is lost.
+    SelfRollback {
+        agent: AgentId,
+        /// The version to bring back, as `self-versions` lists it.
+        version: u64,
+    },
 }
 
 #[tokio::main]
@@ -45,6 +54,8 @@ async fn main() -> anyhow::Result<()> {
             self_file,
             moments_file,
         }) => import(agent, self_file, moments_file).await,
+        Some(Command::SelfVersions { agent }) => self_versions(agent).await,
+        Some(Command::SelfRollback { agent, version }) => self_rollback(agent, version).await,
         None => serve().await,
     }
 }
@@ -79,6 +90,31 @@ async fn import(agent: AgentId, self_file: PathBuf, moments_file: PathBuf) -> an
         .await
         .with_context(|| format!("could not import the identity of {agent}"))?;
     tracing::info!(%agent, "imported the identity");
+    Ok(())
+}
+
+async fn self_versions(agent: AgentId) -> anyhow::Result<()> {
+    let directories = Directories::from_env()
+        .await
+        .context("could not configure the daemon")?;
+    let versions = local_identity(&directories)
+        .core_versions(agent)
+        .await
+        .with_context(|| format!("could not read the versions of {agent}'s self"))?;
+    let listed: Vec<String> = versions.iter().map(ToString::to_string).collect();
+    tracing::info!(%agent, versions = %listed.join(" "), "the versions of the self");
+    Ok(())
+}
+
+async fn self_rollback(agent: AgentId, version: u64) -> anyhow::Result<()> {
+    let directories = Directories::from_env()
+        .await
+        .context("could not configure the daemon")?;
+    let applied = local_identity(&directories)
+        .roll_back_core(agent, Version(version))
+        .await
+        .with_context(|| format!("could not roll {agent}'s self back to v{version}"))?;
+    tracing::info!(%agent, from = %Version(version), now = %applied, "rolled the self back");
     Ok(())
 }
 

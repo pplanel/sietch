@@ -3547,11 +3547,13 @@ dependencies = [
  "anyhow",
  "futures",
  "my-workspace-hack",
+ "serde",
  "serde_json",
  "sietch_common",
  "sietch_context",
  "sietch_guardrails",
  "sietch_history",
+ "sietch_identity",
  "sietch_model",
  "sietch_observability",
  "sietch_tools",
@@ -3658,6 +3660,7 @@ dependencies = [
 name = "sietch_identity"
 version = "0.4.0"
 dependencies = [
+ "anyhow",
  "futures",
  "my-workspace-hack",
  "sietch_common",
@@ -3665,6 +3668,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
