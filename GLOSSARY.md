@@ -73,6 +73,15 @@ _Avoid_: memory, log
 **Runtime state**:
 What the principal needs to continue where it left off: open sessions, pending approvals, scheduled events, and the mandate.
 
+**Lease service**:
+The process, one per machine and apart from the daemon, that holds the lease and the mandate: it outlives the daemon, watches its process and its heartbeat, refuses a write with an old mandate, and tells the daemon its role.
+
+**State store**:
+What persists the runtime state behind a trait: reads, writes conditional on a version, and watching. It knows nothing about mandates.
+
+**Lease**:
+The time-limited right to be principal. The principal keeps it by renewing; when it lapses or is released, another daemon may take it with the next mandate.
+
 **Mandate**:
 The number of the period during which a daemon is principal. A write carrying an old mandate is refused.
 _Avoid_: epoch, term
@@ -96,7 +105,10 @@ The runtime that hosts the agents; the agents' body.
 _Avoid_: harness (the general concept), rig (just the library), in_a_diet (the earlier proof of concept), casa (Pedro's affectionate name for it)
 
 **Daemon**:
-A sietch process with its own lifecycle. It can host several agents or just one. Any daemon can become principal; only its role changes.
+A sietch process with its own lifecycle, running routines under a supervisor. It can host several agents or just one. Any daemon can become principal; only its role changes.
+
+**Transport**:
+A way to reach the daemon (HTTP now). It translates a protocol into calls on the daemon core and holds no logic of its own.
 
 **Role**:
 The function a daemon serves at a given moment: principal or proxy.

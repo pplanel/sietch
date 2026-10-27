@@ -32,7 +32,7 @@ The agents are unique and not tied to any machine. The identity (self and diary)
 3. As Pedro, I want a daemon able to host all three agents, so that one process serves Liet, Duncan and Thufir.
 4. As Pedro, I want every daemon able to become principal by changing role only, so that no machine is special.
 5. As Pedro, I want exactly one principal at a time, so that no agent ever runs in two places.
-6. As Pedro, I want the principal to renew a lease in the runtime-state storage, so that the others know it is alive.
+6. As Pedro, I want the principal to renew a lease, so that the others know it is alive.
 7. As Pedro, I want a proxy to take the lease when it expires, following a priority order I configure, so that failover is predictable.
 8. As Pedro, I want every write from the principal to carry its mandate, so that a stuck former principal cannot corrupt anything.
 9. As Pedro, I want a former principal that comes back to become a proxy, so that it rejoins without conflict.
@@ -43,7 +43,7 @@ The agents are unique and not tied to any machine. The identity (self and diary)
 
 ### API and authentication
 14. As Pedro, I want an HTTP API for clients, so that I can talk to the agents from the CLI, nvim or other tools.
-15. As a daemon, I want gRPC between daemons, so that the principal reaches proxies and they can take over.
+15. As a daemon, I want gRPC between daemons, so that the principal commands a proxy's local system (commands, files, processes, terminals) for a session.
 16. As Pedro, I want streamed answers, so that I see the agent's reply as it is written.
 17. As Pedro, I want authentication behind a trait, so that I can pick mTLS, token or airshell later without changing the core.
 18. As Pedro, I want unauthenticated calls refused, so that nobody else drives my agents.
@@ -143,23 +143,33 @@ The agents are unique and not tied to any machine. The identity (self and diary)
 ### Middleware
 89. As a module author, I want hooks before and after each turn and each tool, so that modules extend the loop without changing it.
 
+### Lease service and daemon core (proposed, ADR 0009 and 0010)
+90. As Pedro, I want the lease and the mandate held by a process of its own, so that it stays up when the daemon crashes.
+91. As Pedro, I want that process to notice the daemon dying, by its process exiting or by the lease no longer being renewed, so that a SIGKILL and a hang are both handled.
+92. As Pedro, I want the daemons to share one arbiter that is not a single point of failure, so that failover works when any one machine is down.
+93. As Pedro, I want a principal that cannot renew its lease to stop, so that it never works unfenced.
+94. As Pedro, I want events carried by the same cluster and delivered at least once, so that one sent during a failover is not lost.
+95. As Pedro, I want the daemon to be a set of routines and the API only one way to reach it, so that a socket or another transport can be added without touching the core.
+
 ## Implementation Decisions
 
 - **New repo**, with `rig` as a library. `in_a_diet` serves only as a reference; nothing is ported (ADR 0007).
 - **Unique agents**, never duplicated and not tied to any machine. One principal at a time runs the whole runtime; the other daemons are proxies of the local system and stay on hot standby (ADR 0001, 0008).
-- **Failover:** a lease in the runtime-state storage; every write carries the mandate and the storage refuses an old mandate. The one that takes over is the first healthy proxy in a fixed priority list. The free agents, the sessions, the queue and the events are recovered. The interrupted turn restarts without redoing interrupted tools (ADR 0008).
+- **Failover:** a lease held through the lease service; every write carries the mandate and an old mandate is refused. The one that takes over is the first healthy proxy in a fixed priority list. The free agents, the sessions, the queue and the events are recovered. The interrupted turn restarts without redoing interrupted tools (ADR 0008, 0009).
+- **Lease service:** a process of its own per machine that outlives the daemon, watches its process and its heartbeat, and holds the lease and the mandate. The daemons share a NATS JetStream cluster (3 voters) as arbiter and as the bus for events. A principal that cannot renew its lease stops (ADR 0009, proposed).
+- **Daemon core and transports:** the daemon is a set of routines under a supervisor; HTTP is a thin transport over its in-process interface, and gRPC stays the channel for commanding a proxy (ADR 0010, proposed).
 - **Three storage layers**, each behind a trait:
   - identity, encrypted by the agent's key;
   - history, through `HistoryWriter` and `HistoryReader` (the local log is the default);
-  - runtime state: sessions, queue, scheduled events, lease and mandate.
-- **Traits as boundaries:** `Auth`, `SecretStorage`, `IdentityStore`, `HistoryWriter`, `HistoryReader`, the runtime-state storage, `Notifier`, `EventSource`, `ModelProvider` and `Hook`. In v1 each one has at least one real adapter (for the model, Anthropic only) and one in-memory adapter.
-- **Daemon modules:** API (HTTP for clients, gRPC between daemons), Authentication, Role, Agents, Context, Identity, Guardrails, Approvals, Tools and MCP, Capabilities by objective, Events, Middleware, Observability, Model, History and Subagents.
+  - runtime state: sessions, queue, scheduled events, lease and mandate, persisted through a state store.
+- **Traits as boundaries:** `Auth`, `SecretStorage`, `IdentityStore`, `HistoryWriter`, `HistoryReader`, the state store under the runtime state, `Notifier`, `EventSource`, `ModelProvider` and `Hook`. In v1 each one has at least one real adapter (for the model, Anthropic only) and one in-memory adapter.
+- **Daemon modules:** Daemon core, Transports (HTTP for clients; gRPC is the principal's channel to the proxies), Authentication, Role, Agents, Context, Identity, Guardrails, Approvals, Tools and MCP, Capabilities by objective, Events, Middleware, Observability, Model, History and Subagents.
 - **Context:** the tool list sent to the model is fixed, with the base tools plus `search_tools` and `call_tool` (ADR 0003). The identity's core sits in the prefix. Diary and history enter only as search results. The free agent builds a fresh context per query or event (ADR 0006). The other layers stay configurable until they are measured.
 - **Identity:** a single, serialized writer per agent. Each write goes to a buffer, is saved as a next version and then applied by transaction; if it fails, there is a rollback, the next version is kept and the case becomes an operational error. The evolutionary history is never deleted. The diary records only with evidence (ADR 0002, 0005).
 - **Guardrails:** a single service with a replica in each daemon. A local edit is merged into the replica and applies only to the project. Every project rule goes through Pedro's approval. The check happens in the principal, before dispatching, against the base plus the session's project rules (ADR 0004).
 - **Catalog:** a single, separate service, with capabilities (tools, skills, subagents) and profiles. Profile and subagent are the same artifact, an `agent.md`. Pedro manages it; the agents propose through the queue.
 - **Session:** whoever opens it sends the agent, the objective, the profile and the project. There are several concurrent sessions per agent. The agent proposes the end and whoever opened it confirms; in a session opened by an event, the free agent is the one who confirms. The end triggers an event.
-- **Approvals:** the queue lives in the runtime-state storage. The action waits, but the session can carry on with other things.
+- **Approvals:** the queue lives in the runtime state. The action waits, but the session can carry on with other things.
 - **Events in v1:** time, message between agents, end of session and external (webhook, file).
 - **Observability:** tokens, cache, summarized reasoning and a cost ledger, inspired by Harness².
 
@@ -178,7 +188,7 @@ The agents are unique and not tied to any machine. The identity (self and diary)
   - Events: each kind wakes the right free agent.
   - History: write to the local log, read through search.
   - Observability: the ledger sums what the model fake reports.
-- **Failover**: in the Role module, one more test with two daemons in the same process, sharing an in-memory runtime-state storage.
+- **Failover**: in the Role module, one more test with two daemons in the same process, sharing an in-memory state store.
 - **Prior art:** the `in_a_diet` tests (50, only as a style reference) and those of the `rig` crate. Clippy pedantic and `unsafe_code` forbidden, as in `in_a_diet`.
 
 ## Out of Scope
