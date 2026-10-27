@@ -34,8 +34,17 @@
           extensions = ["rust-src" "rust-analyzer" "clippy" "rustfmt"];
         };
 
+        # Nightly toolchain, used only by the fmt and clippy checks below.
+        # rustfmt.toml relies on nightly-only options (version, imports_granularity,
+        # group_imports, wrap/normalize_comments), so those checks need nightly rustfmt.
+        # Pinned to whatever nightly the locked rust-overlay ships, so it stays reproducible.
+        rustNightlyToolchain = pkgs.rust-bin.nightly.latest.minimal.override {
+          extensions = ["rustfmt" "clippy"];
+        };
+
         # 2. Initialize Crane
         craneLib = (crane.mkLib pkgs).overrideToolchain rustToolchain;
+        craneLibNightly = (crane.mkLib pkgs).overrideToolchain rustNightlyToolchain;
 
         # 3. Base workspace source for dependency caching and workspace-wide checks
         src = craneLib.cleanCargoSource ./.;
@@ -69,66 +78,31 @@
             doCheck = false; # Tests run across workspace in `checks`
           };
 
-        # Base shared sources: changes outside these won't trigger rebuilds for individual crates
+        # Base shared sources: changes outside these won't trigger rebuilds for individual crates.
+        # When you merge a new non-executable (library) crate, add its sources to this union so every
+        # individual crate build can see it. See CONVENTIONS.md "Commits and merge workflow".
         fileSetForCrate = crateFiles:
           lib.fileset.toSource {
             root = ./.;
             fileset = lib.fileset.unions ([
                 ./Cargo.toml
                 ./Cargo.lock
-                (craneLib.fileset.commonCargoSources ./crates/common)
-                (craneLib.fileset.commonCargoSources ./crates/domain)
                 (craneLib.fileset.commonCargoSources ./crates/my-workspace-hack)
               ]
               ++ crateFiles);
           };
-
-        # 5. Define individual workspace crate derivations
-        server = craneLib.buildPackage (individualCrateArgs
-          // {
-            pname = "server";
-            cargoExtraArgs = "-p server";
-            src = fileSetForCrate [
-              (craneLib.fileset.commonCargoSources ./crates/server)
-            ];
-          });
-
-        # 6. Minimal OCI container image
-        server-container = pkgs.dockerTools.buildLayeredImage {
-          name = "server";
-          tag = server.version;
-          created = "now";
-
-          contents = [
-            pkgs.cacert
-            pkgs.tzdata
-            server
-          ];
-
-          config = {
-            Entrypoint = ["${lib.getExe server}"];
-            Env = [
-              "SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
-              "TZDIR=${pkgs.tzdata}/share/zoneinfo"
-              "RUST_LOG=info"
-            ];
-            User = "65534:65534"; # nobody
-          };
-        };
       in {
         formatter = pkgs.nixfmt-rfc-style;
 
         # Build checks run via `nix flake check`
         checks = {
-          inherit server;
-
-          workspace-clippy = craneLib.cargoClippy (commonArgs
+          workspace-clippy = craneLibNightly.cargoClippy (commonArgs
             // {
               inherit cargoArtifacts;
               cargoClippyExtraArgs = "--all-targets -- --deny warnings";
             });
 
-          workspace-fmt = craneLib.cargoFmt {
+          workspace-fmt = craneLibNightly.cargoFmt {
             inherit src;
           };
 
@@ -154,12 +128,16 @@
         };
 
         packages = {
-          inherit server server-container;
-          default = server;
         };
 
         devShells.default = craneLib.devShell {
           checks = self.checks.${system};
+
+          # `just check` runs fmt and clippy on nightly to match the flake checks above.
+          # cargo-fmt honours $RUSTFMT; the Justfile clippy recipe prepends $SIETCH_NIGHTLY_BIN
+          # to PATH so clippy runs under nightly rustc while build/test stay on stable.
+          RUSTFMT = "${rustNightlyToolchain}/bin/rustfmt";
+          SIETCH_NIGHTLY_BIN = "${rustNightlyToolchain}/bin";
 
           packages = with pkgs; [
             sd
