@@ -1,19 +1,18 @@
-# 05: State store and mandate
+# 05: Storage and state
 
-**What to build:** The state store and the mandate (ADR 0009), still in-process. The state store is where the modules persist their parts of the runtime state, behind a trait. A fenced store refuses a write that carries a mandate lower than the current one. The daemon knows its role, an enum (principal or follower), and the services route by it; here the role comes from the typed config and is always principal. Pedro sees role and mandate through the API, and they survive a daemon restart. The lease, its TTL and the loss of the mandate come with LeaseD (14a) and failover (15).
+**What to build:** Two primitives. **Storage**: a `StorageBackend` trait that only connects and disconnects; each specialization's connection is that backend's own interface (SQL for DuckDB, key-value for Valkey, KV and streams for NATS). **State**: the runtime state as an object in memory, written through a channel by a single writer and read directly through an `Arc` of the current snapshot. State is not a service and has no transport; whether it becomes one is decided later. History, ledger and identity are not stored in the state: they stay primitives of their own (a future SessionService composes them with the state).
 
 **Blocked by:** 01a (Daemon runtime kernel).
 
 **Status:** ready-for-agent
 
-**Conventions:** follow the "Working on a ticket" section of `CLAUDE.md` and `CONVENTIONS.md`. A new crate or a new dependency only with Pedro's ok (skill `add-dependency`; a new crate follows §17). Gate: `just check` green.
+**Conventions:** follow the "Working on a ticket" section of `CLAUDE.md` and `CONVENTIONS.md`. Gate: `just check` green.
 
-**Decided by Pedro (2026-10-27):** a daemon that does not renew its lease within the TTL loses the mandate. Until the lease exists (this ticket), a restart keeps the stored mandate, because nobody else can take it.
+**Decided by Pedro (2026-10-27):** the mandate, the role, the fencing and how Pedro sees role and mandate (story 13) move to 14a: the mandate only exists once LeaseD does. Storage is its own crate, not part of state. New crates `sietch_storage` and `sietch_state`; dependencies `duckdb`, `redis` (for Valkey) and `async-nats`, one backend per commit, each with its contract test; `valkey-server` and `nats-server` come from the flake. The state is in memory only for now; which backend persists it comes with the reconciliation between daemons (14a). The KMS backend for secrets waits until Pedro names the provider.
 
-- [ ] `Role` (enum: principal, follower) and `Mandate` (newtype) in `sietch_common`.
-- [ ] State store trait (name provisional): read, write conditional on a version, watch. A local adapter with an atomic write, and an in-memory one. It knows nothing about mandates.
-- [ ] A fenced store, a wrapper over any state store in the same crate: a write carries the mandate, and one lower than the current is refused with a typed error. The rule lives in the wrapper, not in the adapters.
-- [ ] The daemon writes its role (from the typed config, principal by default) and its mandate when it starts, and keeps the stored mandate across a restart.
-- [ ] A view of role and mandate that other layers can watch.
-- [ ] A service registered in the kernel that serves the role and the mandate, and an HTTP endpoint (`GET /role`) mounted through the transport.
-- [ ] Tests through the fenced store's interface, including the refusal for an old mandate; the state store contract run against both adapters.
+- [ ] `sietch_storage`: `StorageBackend` (connect, disconnect) and a typed error.
+- [ ] DuckDB backend (local file): its connection runs SQL.
+- [ ] Valkey backend: its connection gets, sets and deletes keys.
+- [ ] NATS backend: its connection opens JetStream KV buckets (get, put conditional on a revision, delete, watch).
+- [ ] `sietch_state`: the state object. Writes go through a channel to one writer, conditional on a version, with a typed conflict; reads take the current snapshot through an `Arc` and can wait for the next one.
+- [ ] Tests: each backend against its contract (DuckDB on a temporary file; Valkey and NATS against a local server, no other network); the state through its interface.
