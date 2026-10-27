@@ -47,6 +47,7 @@ sietch_identity = { path = "crates/sietch_identity" }
 sietch_model = { path = "crates/sietch_model" }
 sietch_observability = { path = "crates/sietch_observability" }
 sietch_secrets = { path = "crates/sietch_secrets" }
+sietch_storage = { path = "crates/sietch_storage" }
 sietch_transport = { path = "crates/sietch_transport" }
 test_support = { path = "crates/test_support" }
 
@@ -58,6 +59,9 @@ anyhow = "1.0.104"
 axum = "0.8.9"
 # `TypedHeader<Authorization<Bearer>>`: the API reads the bearer token as a typed header.
 axum-extra = { version = "0.12.6", default-features = false, features = ["typed-header"] }
+# The DuckDB storage backend (SQL on a local file), inside sietch_storage only; bundled so the
+# library matches the crate.
+duckdb = { version = "1.20000.0", features = ["bundled"] }
 # The daemon's command line: `--as <agent>` and the `keygen` and `import` subcommands.
 clap = { version = "4.6.7", features = ["derive"] }
 # `Stream`, `BoxStream`/`BoxFuture` for the dyn-compatible async traits.

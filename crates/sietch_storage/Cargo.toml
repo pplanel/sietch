@@ -1,0 +1,22 @@
+[package]
+name = "sietch_storage"
+description = "Storage, a primitive: backends that connect and hand out their own interface (SQL, key-value, streams)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+duckdb = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt"] }
+my-workspace-hack.workspace = true
+
+[dev-dependencies]
+anyhow = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[lints]
+workspace = true
