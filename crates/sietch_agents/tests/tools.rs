@@ -1,0 +1,202 @@
+//! The free agent with the base tools and the guardrails hook, through its interface: a scripted
+//! model calls tools, the guardrails judge each call, and the results go back to the model.
+
+use std::{path::Path, sync::Arc};
+
+use futures::TryStreamExt as _;
+use serde_json::json;
+use sietch_agents::{AnswerEvent, FreeAgent, GuardrailsHook, Query, ToolOutcome};
+use sietch_common::{AgentId, FixedClock, Timestamp};
+use sietch_context::Context;
+use sietch_guardrails::Guardrails;
+use sietch_history::{HistoryEvent, InMemoryHistory};
+use sietch_model::{CallReport, Message, ModelEvent, ScriptedModel, ToolCall, ToolResult, Usage};
+use sietch_observability::{InMemoryLedger, Observability};
+use sietch_tools::{LocalMachine, Tools};
+
+struct World {
+    model: Arc<ScriptedModel>,
+    history: Arc<InMemoryHistory>,
+    ledger: Arc<InMemoryLedger>,
+    agent: FreeAgent,
+}
+
+async fn world(model: ScriptedModel, guardrails: &str) -> anyhow::Result<World> {
+    let model = Arc::new(model);
+    let history = Arc::new(InMemoryHistory::default());
+    let ledger = Arc::new(InMemoryLedger::default());
+    let identity = test_support::identity(&[(AgentId::Liet, "I am Liet.")], &[]).await?;
+    let agent = FreeAgent::new(
+        Context::new(identity),
+        model.clone(),
+        history.clone(),
+        Observability::new(test_support::prices()?, ledger.clone()),
+        Arc::new(FixedClock::at(Timestamp::from_unix_millis(0))),
+    )
+    .with_tools(Tools::new(Arc::new(LocalMachine)))
+    .with_hook(Arc::new(GuardrailsHook::new(Guardrails::from_json(
+        guardrails,
+    )?)));
+    Ok(World {
+        model,
+        history,
+        ledger,
+        agent,
+    })
+}
+
+fn finished() -> anyhow::Result<ModelEvent> {
+    Ok(ModelEvent::Finished(CallReport {
+        model: test_support::model_id()?,
+        usage: Usage::default(),
+        reasoning: String::new(),
+    }))
+}
+
+fn call(id: &str, name: &str, input: &serde_json::Value) -> ToolCall {
+    ToolCall {
+        id: id.into(),
+        name: name.into(),
+        input: input.to_string(),
+    }
+}
+
+/// A model that calls `calls` in its first reply, then answers "done".
+fn calling(calls: Vec<ToolCall>) -> anyhow::Result<ScriptedModel> {
+    let first = calls
+        .into_iter()
+        .map(|call| Ok(ModelEvent::ToolCall(call)))
+        .chain([Ok(finished()?)])
+        .collect::<Vec<_>>();
+    Ok(ScriptedModel::new()
+        .reply(first)
+        .reply([Ok(ModelEvent::Text("done".into())), Ok(finished()?)]))
+}
+
+fn allow_under(dir: &Path) -> String {
+    json!({"rules": [
+        {"effect": "allow", "actions": ["read", "list", "search"], "under": dir},
+        {"effect": "deny", "actions": ["write"], "reason": "no writing today"}
+    ]})
+    .to_string()
+}
+
+async fn ask(world: &World) -> anyhow::Result<Vec<AnswerEvent>> {
+    let answer = world
+        .agent
+        .query(AgentId::Liet, Query::parse("Look at the notes.")?)
+        .await?;
+    Ok(answer.try_collect().await?)
+}
+
+#[tokio::test]
+async fn an_allowed_tool_runs_and_its_result_goes_back_to_the_model() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("notes.md");
+    std::fs::write(&file, "remember the spice")?;
+    let read = call("toolu_1", "read", &json!({"path": file}));
+    let world = world(calling(vec![read.clone()])?, &allow_under(dir.path())).await?;
+
+    let events = ask(&world).await?;
+
+    assert_eq!(
+        events,
+        [
+            AnswerEvent::Tool {
+                name: "read".into(),
+                outcome: ToolOutcome::Ran
+            },
+            AnswerEvent::Text("done".into()),
+            AnswerEvent::Done,
+        ]
+    );
+    let requests = world.model.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].tools().len(), 6);
+    let Some(Message::ToolResults(results)) = requests[1].messages().last() else {
+        anyhow::bail!("the second call should end with the tool results");
+    };
+    assert_eq!(
+        results,
+        &[ToolResult {
+            call_id: "toolu_1".into(),
+            name: "read".into(),
+            content: "1\tremember the spice".into(),
+            is_error: false,
+        }]
+    );
+    assert!(matches!(
+        requests[1].messages().get(1),
+        Some(Message::Assistant(turn)) if turn.tool_calls == [read]
+    ));
+    assert_eq!(world.ledger.records().len(), 2);
+    assert!(world.history.entries().iter().any(|entry| matches!(
+        &entry.event,
+        HistoryEvent::UsedTool { name, is_error: false, .. } if name == "read"
+    )));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_denied_or_unasked_action_never_runs_and_the_model_is_told_why() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let written = dir.path().join("out.md");
+    let outside = "/etc/hosts";
+    let world = world(
+        calling(vec![
+            call(
+                "toolu_1",
+                "write",
+                &json!({"path": written, "content": "x"}),
+            ),
+            call("toolu_2", "read", &json!({"path": outside})),
+        ])?,
+        &allow_under(dir.path()),
+    )
+    .await?;
+
+    let events = ask(&world).await?;
+
+    assert!(matches!(
+        &events[0],
+        AnswerEvent::Tool { name, outcome: ToolOutcome::Refused(reason) }
+            if name == "write" && reason.contains("no writing today")
+    ));
+    assert!(matches!(
+        &events[1],
+        AnswerEvent::Tool { name, outcome: ToolOutcome::Refused(reason) }
+            if name == "read" && reason.contains("Pedro's approval")
+    ));
+    assert!(!written.exists());
+    let requests = world.model.requests();
+    let Some(Message::ToolResults(results)) = requests[1].messages().last() else {
+        anyhow::bail!("the second call should end with the tool results");
+    };
+    assert!(results.iter().all(|result| result.is_error));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_model_that_never_stops_calling_tools_is_cut_off() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let list = || call("toolu", "list", &json!({"path": dir.path()}));
+    let mut model = ScriptedModel::new();
+    for _ in 0..40 {
+        model = model.reply([Ok(ModelEvent::ToolCall(list())), Ok(finished()?)]);
+    }
+    let world = world(model, &allow_under(dir.path())).await?;
+
+    let answer = world
+        .agent
+        .query(AgentId::Liet, Query::parse("Loop.")?)
+        .await?;
+    let result: Result<Vec<_>, _> = answer.try_collect().await;
+
+    assert!(result.is_err());
+    assert_eq!(world.model.requests().len(), 32);
+    assert!(matches!(
+        world.history.entries().last().map(|entry| &entry.event),
+        Some(HistoryEvent::Failed { .. })
+    ));
+    Ok(())
+}

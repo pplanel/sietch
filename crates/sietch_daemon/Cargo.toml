@@ -17,11 +17,13 @@ sietch_agents = { workspace = true }
 sietch_auth = { workspace = true }
 sietch_common = { workspace = true }
 sietch_context = { workspace = true }
+sietch_guardrails = { workspace = true }
 sietch_history = { workspace = true }
 sietch_identity = { workspace = true }
 sietch_model = { workspace = true }
 sietch_observability = { workspace = true }
 sietch_secrets = { workspace = true }
+sietch_tools = { workspace = true }
 sietch_transport = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["fs", "macros", "net", "rt", "sync", "time"] }

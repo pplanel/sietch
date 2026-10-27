@@ -2,8 +2,9 @@
 //!
 //! Over HTTP, `POST /query` with a body `{"agent": "liet", "query":
 //! "..."}` answers as a server-sent event stream: `reasoning` and `text` events carry `{"text":
-//! "..."}` fragments, then a `done` event ends a complete answer, or an `error` event, `{"error":
-//! "..."}`, ends one that broke off.
+//! "..."}` fragments, `tool` events say `{"name", "outcome": "ran" | "failed" | "refused",
+//! "reason"}` for each tool used, then a `done` event ends a complete answer, or an `error` event,
+//! `{"error": "..."}`, ends one that broke off.
 
 mod served;
 
@@ -23,7 +24,7 @@ use futures::{StreamExt, stream};
 use serde::Deserialize;
 use serde_json::json;
 pub use served::{Served, ServedError};
-use sietch_agents::{AgentError, Answer, AnswerEvent, FreeAgent, Query};
+use sietch_agents::{AgentError, Answer, AnswerEvent, FreeAgent, Query, ToolOutcome};
 use sietch_common::{AgentId, error_chain};
 use sietch_transport::Http;
 use tokio::sync::mpsc;
@@ -135,6 +136,16 @@ fn event(item: Result<AnswerEvent, AgentError>) -> Event {
         Ok(AnswerEvent::Text(text)) => Event::default().event("text").data(fragment(&text)),
         Ok(AnswerEvent::Reasoning(text)) => {
             Event::default().event("reasoning").data(fragment(&text))
+        }
+        Ok(AnswerEvent::Tool { name, outcome }) => {
+            let (outcome, reason) = match outcome {
+                ToolOutcome::Ran => ("ran", None),
+                ToolOutcome::Failed => ("failed", None),
+                ToolOutcome::Refused(reason) => ("refused", Some(reason)),
+            };
+            Event::default()
+                .event("tool")
+                .data(json!({"name": name, "outcome": outcome, "reason": reason}).to_string())
         }
         Ok(AnswerEvent::Done) => Event::default().event("done").data("{}"),
         Err(error) => {
