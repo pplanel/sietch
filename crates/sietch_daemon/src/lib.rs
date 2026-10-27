@@ -10,10 +10,10 @@ mod registry;
 mod service;
 mod services;
 
-pub use config::{Config, ConfigError, Directories};
-pub use daemon::Daemon;
+pub use config::{Config, ConfigError, Directories, ModelConfig};
+pub use daemon::{Daemon, DaemonError, local_identity};
 pub use health::{HealthReport, HealthView, ServiceHealth};
 pub use logging::{LoggingError, start_logging};
 pub use registry::{Registry, RegistryError, SupervisionPolicy};
 pub use service::{Health, Service, ServiceError, Status, Supervisor};
-pub use services::HealthService;
+pub use services::{ChatService, HealthService, Served, ServedError};

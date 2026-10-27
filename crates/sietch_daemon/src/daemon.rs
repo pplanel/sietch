@@ -1,17 +1,59 @@
-//! The daemon: serves its transports, registers its services and supervises them until it is
-//! told to stop.
+//! The daemon: wires the storages, serves its transports, registers its services and supervises
+//! them until it is told to stop.
 
 use std::{future::Future, sync::Arc};
 
+use sietch_agents::FreeAgent;
 use sietch_auth::TokenAuth;
+use sietch_common::SystemClock;
+use sietch_context::Context;
+use sietch_history::{HistoryError, LocalHistory};
+use sietch_identity::{Identity, LocalIdentityStore};
+use sietch_model::AnthropicModel;
+use sietch_observability::{LedgerError, LocalLedger, Observability};
+use sietch_secrets::KeyFiles;
 use sietch_transport::Http;
 
-use crate::{Config, HealthService, Registry, RegistryError, SupervisionPolicy};
+use crate::{
+    ChatService, Config, Directories, HealthService, Registry, RegistryError, Served, ServedError,
+    SupervisionPolicy,
+};
 
 /// A sietch daemon, built from its configuration.
 #[derive(Debug)]
 pub struct Daemon {
     config: Config,
+}
+
+/// Why the daemon could not start.
+#[derive(Debug, thiserror::Error)]
+pub enum DaemonError {
+    /// The data directory could not be created.
+    #[error("could not create the data directory")]
+    DataDir(#[source] std::io::Error),
+    /// No agent can be served.
+    #[error("could not decide which agents to serve")]
+    Served(#[from] ServedError),
+    /// The history log could not be opened.
+    #[error("could not open the history")]
+    History(#[from] HistoryError),
+    /// The cost ledger could not be opened.
+    #[error("could not open the ledger")]
+    Ledger(#[from] LedgerError),
+    /// A service needs a transport the daemon does not serve.
+    #[error("could not register a service")]
+    Registry(#[from] RegistryError),
+}
+
+/// The identity storage under `directories`: encrypted files, opened with the agents' key files.
+#[must_use]
+pub fn local_identity(directories: &Directories) -> Identity {
+    Identity::new(
+        Arc::new(LocalIdentityStore::new(
+            directories.data_dir.join("identity"),
+        )),
+        Arc::new(KeyFiles::new(&directories.keys_dir)),
+    )
 }
 
 impl Daemon {
@@ -21,19 +63,43 @@ impl Daemon {
         Self { config }
     }
 
-    /// Run the services until `shutdown` resolves, then stop them. A service that fails is
-    /// reported in the health and does not stop the daemon.
+    /// Run the services until `shutdown` resolves, then stop them. A service that fails once
+    /// running is reported in the health and does not stop the daemon.
     ///
     /// # Errors
-    /// [`RegistryError`] when a service needs a transport the daemon does not serve.
-    pub async fn run(self, shutdown: impl Future<Output = ()> + Send) -> Result<(), RegistryError> {
+    /// [`DaemonError`] when a storage cannot be opened, no agent can be served, or a service
+    /// needs a transport the daemon does not serve.
+    pub async fn run(self, shutdown: impl Future<Output = ()> + Send) -> Result<(), DaemonError> {
+        let config = self.config;
+        let data_dir = &config.directories.data_dir;
+        tokio::fs::create_dir_all(data_dir)
+            .await
+            .map_err(DaemonError::DataDir)?;
+        let identity = local_identity(&config.directories);
+        let served = Served::resolve(&identity, None).await?;
+        let history = LocalHistory::open(data_dir.join("history.jsonl")).await?;
+        let ledger = LocalLedger::open(data_dir.join("ledger.jsonl")).await?;
+        let model = AnthropicModel::new(
+            &config.anthropic_api_key,
+            config.model.id.clone(),
+            config.model.max_tokens.get(),
+        );
+        let agent = FreeAgent::new(
+            Context::new(identity),
+            Arc::new(model),
+            Arc::new(history),
+            Observability::new(config.prices, Arc::new(ledger)),
+            Arc::new(SystemClock),
+        );
+
         let mut registry = Registry::new(SupervisionPolicy::default());
         registry.serve(Http::new(
-            self.config.listen,
-            Arc::new(TokenAuth::new(self.config.api_token)),
+            config.listen,
+            Arc::new(TokenAuth::new(config.api_token)),
         ));
         registry.register(HealthService::new(registry.health()))?;
-        tracing::info!("sietch daemon running");
+        registry.register(ChatService::new(agent, served))?;
+        tracing::info!(listen = %config.listen, model = %config.model.id, "sietch daemon running");
         registry.run(shutdown).await;
         tracing::info!("sietch daemon stopped");
         Ok(())

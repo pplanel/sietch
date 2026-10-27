@@ -1,19 +1,23 @@
 //! The daemon's configuration, read once at startup. The only module that reads the environment.
 //!
-//! Non-secret settings come from the JSON file named by `SIETCH_CONFIG`; the secret comes from
-//! `SIETCH_API_TOKEN`. The agents' keys are files in `keys_dir`.
+//! Non-secret settings come from the JSON file named by `SIETCH_CONFIG`; the secrets come from
+//! `SIETCH_API_TOKEN` and `ANTHROPIC_API_KEY`. The agents' keys are files in `keys_dir`.
 
 use std::{
     env::VarError,
     net::SocketAddr,
+    num::NonZeroU64,
     path::{Path, PathBuf},
 };
 
 use secrecy::SecretString;
 use serde::Deserialize;
+use sietch_model::ModelId;
+use sietch_observability::PriceTable;
 
 const CONFIG_FILE: &str = "SIETCH_CONFIG";
 const API_TOKEN: &str = "SIETCH_API_TOKEN";
+const ANTHROPIC_API_KEY: &str = "ANTHROPIC_API_KEY";
 const LOG_FILTER: &str = "RUST_LOG";
 
 /// Everything the daemon needs to start.
@@ -23,12 +27,18 @@ pub struct Config {
     pub listen: SocketAddr,
     /// Where the daemon keeps its data and where the agents' keys are.
     pub directories: Directories,
+    /// The model the free agent calls.
+    pub model: ModelConfig,
+    /// The price of each model, for the ledger.
+    pub prices: PriceTable,
     /// The bearer token clients must present.
     pub api_token: SecretString,
+    /// The Anthropic API key.
+    pub anthropic_api_key: SecretString,
 }
 
 /// The two folders the daemon uses, so the commands that only manage identity can read them
-/// without the API token.
+/// without the API token or the Anthropic key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Directories {
     /// The local history log, the ledger and the encrypted identities.
@@ -50,12 +60,23 @@ impl Directories {
     }
 }
 
+/// The model the free agent calls.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ModelConfig {
+    /// The model's name.
+    pub id: ModelId,
+    /// The cap on each reply's output tokens.
+    pub max_tokens: NonZeroU64,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ConfigFile {
     listen: SocketAddr,
     data_dir: PathBuf,
     keys_dir: PathBuf,
+    model: ModelConfig,
+    prices: PriceTable,
 }
 
 impl ConfigFile {
@@ -75,17 +96,26 @@ impl Config {
     pub async fn from_env() -> Result<Self, ConfigError> {
         let (path, file) = read_file().await?;
         let api_token = SecretString::from(var(API_TOKEN)?);
-        Self::parse(&path, &file, api_token)
+        let anthropic_api_key = SecretString::from(var(ANTHROPIC_API_KEY)?);
+        Self::parse(&path, &file, api_token, anthropic_api_key)
     }
 
-    /// The configuration from the contents of the config `file` at `path` and the API token.
-    fn parse(path: &Path, file: &str, api_token: SecretString) -> Result<Self, ConfigError> {
+    /// The configuration from the contents of the config `file` at `path` and the two secrets.
+    fn parse(
+        path: &Path,
+        file: &str,
+        api_token: SecretString,
+        anthropic_api_key: SecretString,
+    ) -> Result<Self, ConfigError> {
         let file = parse_file(path, file)?;
         let directories = file.directories();
         Ok(Self {
             listen: file.listen,
             directories,
+            model: file.model,
+            prices: file.prices,
             api_token,
+            anthropic_api_key,
         })
     }
 }
@@ -102,12 +132,16 @@ async fn read_file() -> Result<(PathBuf, String), ConfigError> {
     Ok((path, file))
 }
 
-/// The config `file` found at `path`.
+/// The config `file` found at `path`, checked: its model must have a price.
 fn parse_file(path: &Path, file: &str) -> Result<ConfigFile, ConfigError> {
-    serde_json::from_str(file).map_err(|source| ConfigError::Parse {
+    let file: ConfigFile = serde_json::from_str(file).map_err(|source| ConfigError::Parse {
         path: path.to_owned(),
         source,
-    })
+    })?;
+    if !file.prices.prices(&file.model.id) {
+        return Err(ConfigError::Unpriced(file.model.id));
+    }
+    Ok(file)
 }
 
 /// The tracing filter from `RUST_LOG`, `info` when unset.
@@ -158,6 +192,9 @@ pub enum ConfigError {
         #[source]
         source: serde_json::Error,
     },
+    /// The configured model has no price, so its calls could not be recorded.
+    #[error("the configured model {0} has no entry in prices")]
+    Unpriced(ModelId),
 }
 
 #[cfg(test)]
@@ -167,7 +204,11 @@ mod tests {
     const FILE: &str = r#"{
         "listen": "127.0.0.1:7878",
         "data_dir": "/var/lib/sietch",
-        "keys_dir": "/etc/sietch/keys"
+        "keys_dir": "/etc/sietch/keys",
+        "model": {"id": "claude-opus-5-5", "max_tokens": 16000},
+        "prices": {
+            "claude-opus-5-5": {"input": "5", "output": "25", "cache_read": "0.50", "cache_write": "6.25"}
+        }
     }"#;
 
     fn parse(file: &str) -> Result<Config, ConfigError> {
@@ -175,6 +216,7 @@ mod tests {
             Path::new("sietch.json"),
             file,
             SecretString::from("tok-7f3a"),
+            SecretString::from("key-9c1e"),
         )
     }
 
@@ -189,10 +231,22 @@ mod tests {
                 keys_dir: PathBuf::from("/etc/sietch/keys"),
             }
         );
+        assert_eq!(config.model.id.as_str(), "claude-opus-5-5");
+        assert_eq!(config.model.max_tokens.get(), 16_000);
     }
 
     #[test]
-    fn refuses_unknown_fields() {
+    fn refuses_a_model_without_a_price() {
+        let file = FILE.replace(r#""id": "claude-opus-5-5""#, r#""id": "claude-haiku-4-5""#);
+        assert!(matches!(parse(&file), Err(ConfigError::Unpriced(_))));
+    }
+
+    #[test]
+    fn refuses_a_zero_token_cap_and_unknown_fields() {
+        assert!(matches!(
+            parse(&FILE.replace("16000", "0")),
+            Err(ConfigError::Parse { .. })
+        ));
         assert!(matches!(
             parse(&FILE.replace(r#""listen""#, r#""port": 1, "listen""#)),
             Err(ConfigError::Parse { .. })
@@ -202,6 +256,9 @@ mod tests {
     #[test]
     fn secrets_do_not_show_in_debug() {
         let shown = format!("{:?}", parse(FILE).unwrap());
-        assert!(!shown.contains("tok-7f3a"), "{shown}");
+        assert!(
+            !shown.contains("tok-7f3a") && !shown.contains("key-9c1e"),
+            "{shown}"
+        );
     }
 }

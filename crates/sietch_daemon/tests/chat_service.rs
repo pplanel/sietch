@@ -1,6 +1,7 @@
-//! The HTTP API, driven through the router with in-memory implementations behind it.
+//! The Chat service, driven through the HTTP transport's router with in-memory implementations
+//! behind it: `POST /query` reaches the free agent only for an authenticated caller.
 
-use std::sync::Arc;
+use std::{net::SocketAddr, sync::Arc};
 
 use axum::{
     Router,
@@ -10,16 +11,17 @@ use axum::{
 };
 use http_body_util::BodyExt;
 use secrecy::SecretString;
-use sietch::{Served, router};
 use sietch_agents::FreeAgent;
 use sietch_auth::{Auth, InMemoryAuth, TokenAuth};
 use sietch_common::{AgentId, FixedClock, Timestamp};
 use sietch_context::Context;
+use sietch_daemon::{ChatService, Served, Service as _};
 use sietch_history::{HistoryEvent, InMemoryHistory};
 use sietch_model::{
     CallReport, ModelError, ModelEvent, ModelId, ModelRequest, ScriptedModel, Usage,
 };
 use sietch_observability::{InMemoryLedger, Observability};
+use sietch_transport::Http;
 use tower::ServiceExt;
 
 const ASK_HI: &str = r#"{"agent": "liet", "query": "Hi"}"#;
@@ -78,7 +80,8 @@ async fn world_serving(
         model,
         history,
         ledger,
-        router: router(Arc::new(auth), agent, served),
+        router: Http::new(SocketAddr::from(([127, 0, 0, 1], 0)), Arc::new(auth))
+            .router(vec![ChatService::new(agent, served).endpoint()]),
     })
 }
 

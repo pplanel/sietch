@@ -1,12 +1,12 @@
 //! `sietch`: runs the daemon until interrupted, or manages the identity of the agents.
 
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
 use sietch_common::AgentId;
-use sietch_daemon::{Config, Daemon, Directories, start_logging};
-use sietch_identity::{Identity, Import, LocalIdentityStore};
+use sietch_daemon::{Config, Daemon, Directories, local_identity, start_logging};
+use sietch_identity::Import;
 use sietch_secrets::KeyFiles;
 
 /// The sietch daemon: the body where Liet, Duncan and Thufir live.
@@ -47,16 +47,6 @@ async fn main() -> anyhow::Result<()> {
         }) => import(agent, self_file, moments_file).await,
         None => serve().await,
     }
-}
-
-/// The identity storage under `directories`: encrypted files, opened with the agents' key files.
-fn local_identity(directories: &Directories) -> Identity {
-    Identity::new(
-        Arc::new(LocalIdentityStore::new(
-            directories.data_dir.join("identity"),
-        )),
-        Arc::new(KeyFiles::new(&directories.keys_dir)),
-    )
 }
 
 async fn keygen(agent: AgentId) -> anyhow::Result<()> {
