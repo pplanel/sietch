@@ -16,14 +16,10 @@ use sietch_auth::{Auth, InMemoryAuth, TokenAuth};
 use sietch_common::{AgentId, FixedClock, Timestamp};
 use sietch_context::Context;
 use sietch_history::{HistoryEvent, InMemoryHistory};
-use sietch_identity::{Identity, Import, InMemoryIdentityStore};
 use sietch_model::{
     CallReport, ModelError, ModelEvent, ModelId, ModelRequest, ScriptedModel, Usage,
 };
-use sietch_observability::{
-    InMemoryLedger, ModelPrice, Observability, PriceTable, UsdPerMillionTokens,
-};
-use sietch_secrets::{AgentKey, InMemorySecrets};
+use sietch_observability::{InMemoryLedger, Observability};
 use tower::ServiceExt;
 
 const ASK_HI: &str = r#"{"agent": "liet", "query": "Hi"}"#;
@@ -47,7 +43,7 @@ impl World {
 }
 
 fn model_id() -> anyhow::Result<ModelId> {
-    Ok(ModelId::parse("claude-opus-5-5")?)
+    test_support::model_id()
 }
 
 /// A daemon hosting every agent that has an identity: Liet and Duncan. Thufir has none.
@@ -61,36 +57,15 @@ async fn world_serving(
     model: ScriptedModel,
     only: Option<AgentId>,
 ) -> anyhow::Result<World> {
-    let price = UsdPerMillionTokens::parse;
-    let prices = PriceTable::default().with(
-        model_id()?,
-        ModelPrice {
-            input: price("5")?,
-            output: price("25")?,
-            cache_read: price("0.50")?,
-            cache_write: price("6.25")?,
-        },
-    );
+    let prices = test_support::prices()?;
     let model = Arc::new(model);
     let history = Arc::new(InMemoryHistory::default());
     let ledger = Arc::new(InMemoryLedger::default());
-    let secrets = InMemorySecrets::default()
-        .with(AgentId::Liet, &AgentKey::generate())
-        .with(AgentId::Duncan, &AgentKey::generate());
-    let identity = Identity::new(
-        Arc::new(InMemoryIdentityStore::default()),
-        Arc::new(secrets),
-    );
-    for (agent, core) in [
+    let imported = [
         (AgentId::Liet, "I am Liet."),
         (AgentId::Duncan, "I am Duncan."),
-    ] {
-        let import = Import {
-            core: core.into(),
-            diary: String::new(),
-        };
-        identity.import(agent, import).await?;
-    }
+    ];
+    let identity = test_support::identity(&imported, &[]).await?;
     let served = Served::resolve(&identity, only).await?;
     let agent = FreeAgent::new(
         Context::new(identity),

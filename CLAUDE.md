@@ -36,6 +36,7 @@ crates/
 ├── sietch_history/        # HistoryWriter (local JSONL, in-memory)
 ├── sietch_auth/           # Auth (bearer token, in-memory)
 ├── sietch_agents/         # FreeAgent: one query to one agent, streamed, recorded
+├── test_support/          # fixtures shared by the tests of several crates; dev-dependency only
 └── sietch/                # daemon bin + lib: config, served agents, HTTP API (SSE on POST /query), keygen and import
 ```
 

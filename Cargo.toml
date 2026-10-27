@@ -46,6 +46,7 @@ sietch_identity = { path = "crates/sietch_identity" }
 sietch_model = { path = "crates/sietch_model" }
 sietch_observability = { path = "crates/sietch_observability" }
 sietch_secrets = { path = "crates/sietch_secrets" }
+test_support = { path = "crates/test_support" }
 
 # Seals each agent's identity with its own key (ADR 0002), inside sietch_secrets only; not hand-rolled crypto.
 age = "0.12.1"

@@ -70,31 +70,17 @@ impl Served {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
-    use sietch_identity::{Import, InMemoryIdentityStore};
-    use sietch_secrets::{AgentKey, InMemorySecrets};
-
     use super::*;
 
     /// Liet and Duncan have a key and an identity; Thufir has a key but nothing imported.
     async fn identity() -> Identity {
-        let secrets = InMemorySecrets::default()
-            .with(AgentId::Liet, &AgentKey::generate())
-            .with(AgentId::Duncan, &AgentKey::generate())
-            .with(AgentId::Thufir, &AgentKey::generate());
-        let identity = Identity::new(
-            Arc::new(InMemoryIdentityStore::default()),
-            Arc::new(secrets),
-        );
-        for agent in [AgentId::Liet, AgentId::Duncan] {
-            let import = Import {
-                core: format!("I am {agent}."),
-                diary: String::new(),
-            };
-            identity.import(agent, import).await.unwrap();
-        }
-        identity
+        let imported = [
+            (AgentId::Liet, "I am Liet."),
+            (AgentId::Duncan, "I am Duncan."),
+        ];
+        test_support::identity(&imported, &[AgentId::Thufir])
+            .await
+            .unwrap()
     }
 
     fn served(agents: impl IntoIterator<Item = AgentId>) -> Served {
@@ -130,10 +116,7 @@ mod tests {
 
     #[tokio::test]
     async fn serving_nobody_is_an_error() {
-        let empty = Identity::new(
-            Arc::new(InMemoryIdentityStore::default()),
-            Arc::new(InMemorySecrets::default()),
-        );
+        let empty = test_support::identity(&[], &[]).await.unwrap();
         assert!(matches!(
             Served::resolve(&empty, None).await,
             Err(ServedError::Nobody)

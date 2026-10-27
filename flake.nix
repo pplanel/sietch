@@ -140,6 +140,7 @@
                 (craneLib.fileset.commonCargoSources ./crates/sietch_model)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_observability)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_secrets)
+                (craneLib.fileset.commonCargoSources ./crates/test_support)
               ]
               ++ crateFiles);
           };

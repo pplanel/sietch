@@ -2774,6 +2774,7 @@ dependencies = [
  "sietch_model",
  "sietch_observability",
  "sietch_secrets",
+ "test_support",
  "thiserror 2.0.21",
  "tokio",
  "tower",
@@ -2790,10 +2791,9 @@ dependencies = [
  "sietch_common",
  "sietch_context",
  "sietch_history",
- "sietch_identity",
  "sietch_model",
  "sietch_observability",
- "sietch_secrets",
+ "test_support",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -2828,7 +2828,7 @@ dependencies = [
  "sietch_common",
  "sietch_identity",
  "sietch_model",
- "sietch_secrets",
+ "test_support",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -3045,6 +3045,19 @@ dependencies = [
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "test_support"
+version = "0.2.3"
+dependencies = [
+ "anyhow",
+ "my-workspace-hack",
+ "sietch_common",
+ "sietch_identity",
+ "sietch_model",
+ "sietch_observability",
+ "sietch_secrets",
 ]
 
 [[package]]

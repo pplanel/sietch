@@ -261,10 +261,8 @@ mod tests {
     use futures::{FutureExt, StreamExt, future::BoxFuture};
     use sietch_common::{FixedClock, Timestamp};
     use sietch_history::InMemoryHistory;
-    use sietch_identity::{Identity, Import, InMemoryIdentityStore};
     use sietch_model::{ModelId, ModelRequest, ScriptedModel, Usage};
-    use sietch_observability::{InMemoryLedger, ModelPrice, PriceTable, UsdPerMillionTokens};
-    use sietch_secrets::{AgentKey, InMemorySecrets};
+    use sietch_observability::{InMemoryLedger, PriceTable};
 
     use super::*;
 
@@ -278,42 +276,20 @@ mod tests {
     }
 
     fn model_id() -> ModelId {
-        ModelId::parse("claude-opus-5-5").unwrap()
+        test_support::model_id().unwrap()
     }
 
     fn prices() -> PriceTable {
-        let price = |dollars| UsdPerMillionTokens::parse(dollars).unwrap();
-        PriceTable::default().with(
-            model_id(),
-            ModelPrice {
-                input: price("5"),
-                output: price("25"),
-                cache_read: price("0.50"),
-                cache_write: price("6.25"),
-            },
-        )
+        test_support::prices().unwrap()
     }
 
     /// Liet and Duncan have a key and an identity; Thufir has neither.
     async fn context() -> Context {
-        let secrets = InMemorySecrets::default()
-            .with(AgentId::Liet, &AgentKey::generate())
-            .with(AgentId::Duncan, &AgentKey::generate());
-        let identity = Identity::new(
-            Arc::new(InMemoryIdentityStore::default()),
-            Arc::new(secrets),
-        );
-        for (agent, core) in [
+        let imported = [
             (AgentId::Liet, "I am Liet."),
             (AgentId::Duncan, "I am Duncan."),
-        ] {
-            let import = Import {
-                core: core.into(),
-                diary: String::new(),
-            };
-            identity.import(agent, import).await.unwrap();
-        }
-        Context::new(identity)
+        ];
+        Context::new(test_support::identity(&imported, &[]).await.unwrap())
     }
 
     async fn world(model: ScriptedModel) -> World {

@@ -55,37 +55,14 @@ impl Context {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
-    use sietch_identity::{Import, InMemoryIdentityStore};
-    use sietch_secrets::{AgentKey, InMemorySecrets};
-
     use super::*;
 
     async fn context() -> Context {
-        let secrets = InMemorySecrets::default()
-            .with(AgentId::Liet, &AgentKey::generate())
-            .with(AgentId::Duncan, &AgentKey::generate());
-        let identity = Identity::new(
-            Arc::new(InMemoryIdentityStore::default()),
-            Arc::new(secrets),
-        );
-        for (agent, core, diary) in [
-            (AgentId::Liet, "I am Liet.", "Liet's private moment"),
-            (AgentId::Duncan, "I am Duncan.", "Duncan's private moment"),
-        ] {
-            identity
-                .import(
-                    agent,
-                    Import {
-                        core: core.into(),
-                        diary: diary.into(),
-                    },
-                )
-                .await
-                .unwrap();
-        }
-        Context::new(identity)
+        let imported = [
+            (AgentId::Liet, "I am Liet."),
+            (AgentId::Duncan, "I am Duncan."),
+        ];
+        Context::new(test_support::identity(&imported, &[]).await.unwrap())
     }
 
     #[tokio::test]

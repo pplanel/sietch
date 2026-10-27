@@ -15,7 +15,7 @@ thiserror = { workspace = true }
 my-workspace-hack.workspace = true
 
 [dev-dependencies]
-sietch_secrets = { workspace = true }
+test_support = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]
