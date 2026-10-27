@@ -113,7 +113,7 @@ impl HistoryWriter for InMemoryHistory {
 
 #[cfg(test)]
 mod tests {
-    use sietch_common::{QueryId, Timestamp};
+    use sietch_common::{AgentId, QueryId, Timestamp};
 
     use super::*;
     use crate::HistoryEvent;
@@ -133,6 +133,7 @@ mod tests {
         let query = QueryId::random();
         let asked = HistoryEntry {
             query,
+            agent: AgentId::Liet,
             at: Timestamp::from_unix_millis(1),
             event: HistoryEvent::Asked {
                 text: "who are you?".into(),
@@ -140,6 +141,7 @@ mod tests {
         };
         let answered = HistoryEntry {
             query,
+            agent: AgentId::Liet,
             at: Timestamp::from_unix_millis(2),
             event: HistoryEvent::Answered {
                 text: "Liet.".into(),
@@ -173,6 +175,7 @@ mod tests {
     fn entries_have_a_stable_wire_shape() {
         let entry = HistoryEntry {
             query: QueryId::random(),
+            agent: AgentId::Duncan,
             at: Timestamp::from_unix_millis(3),
             event: HistoryEvent::Failed {
                 partial: "Li".into(),

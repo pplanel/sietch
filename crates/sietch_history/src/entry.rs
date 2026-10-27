@@ -1,11 +1,13 @@
 use serde::{Deserialize, Serialize};
-use sietch_common::{QueryId, Timestamp};
+use sietch_common::{AgentId, QueryId, Timestamp};
 
 /// One thing that happened to a query.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryEntry {
     /// The query it happened to.
     pub query: QueryId,
+    /// The agent the query was asked of.
+    pub agent: AgentId,
     /// When.
     pub at: Timestamp,
     /// What.

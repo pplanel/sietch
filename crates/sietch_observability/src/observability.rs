@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use sietch_common::{QueryId, Timestamp};
+use sietch_common::{AgentId, QueryId, Timestamp};
 use sietch_model::{CallReport, ModelId, Usage};
 
 use crate::{Cost, Ledger, LedgerError, PriceTable};
@@ -11,6 +11,8 @@ use crate::{Cost, Ledger, LedgerError, PriceTable};
 pub struct CallRecord {
     /// The query the call answered.
     pub query: QueryId,
+    /// The agent that answered it.
+    pub agent: AgentId,
     /// When the call ended.
     pub at: Timestamp,
     /// The model that answered.
@@ -45,6 +47,7 @@ impl Observability {
     /// refuses the record.
     pub async fn record(
         &self,
+        agent: AgentId,
         query: QueryId,
         at: Timestamp,
         report: CallReport,
@@ -57,6 +60,7 @@ impl Observability {
             .ok_or(ObservabilityError::CostOverflow)?;
         let record = CallRecord {
             query,
+            agent,
             at,
             model: report.model,
             usage: report.usage,
@@ -125,13 +129,16 @@ mod tests {
         let at = Timestamp::from_unix_millis(42);
 
         let record = observability
-            .record(query, at, report(model()))
+            .record(AgentId::Liet, query, at, report(model()))
             .await
             .unwrap();
 
         assert_eq!(record.cost.to_string(), "$5.000000000000");
         assert_eq!(record.reasoning, "thought about it");
-        assert_eq!((record.query, record.at), (query, at));
+        assert_eq!(
+            (record.query, record.agent, record.at),
+            (query, AgentId::Liet, at)
+        );
         assert_eq!(ledger.records(), vec![record]);
     }
 
@@ -143,6 +150,7 @@ mod tests {
 
         let result = observability
             .record(
+                AgentId::Liet,
                 QueryId::random(),
                 Timestamp::from_unix_millis(0),
                 report(other),

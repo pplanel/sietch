@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
 use futures::{StreamExt, stream, stream::BoxStream};
-use sietch_common::{Clock, QueryId, error_chain};
+use sietch_common::{AgentId, Clock, QueryId, error_chain};
+use sietch_context::{Context, ContextError};
 use sietch_history::{HistoryEntry, HistoryError, HistoryEvent, HistoryWriter};
-use sietch_model::{CallReport, ModelError, ModelEvent, ModelProvider, ModelRequest, ModelStream};
+use sietch_model::{CallReport, ModelError, ModelEvent, ModelProvider, ModelStream};
 use sietch_observability::{Observability, ObservabilityError};
 
 /// What Pedro asks the free agent: non-blank text.
@@ -55,6 +56,9 @@ pub type Answer = BoxStream<'static, Result<AnswerEvent, AgentError>>;
 /// Why a query was not answered, or not recorded.
 #[derive(Debug, thiserror::Error)]
 pub enum AgentError {
+    /// The call could not be assembled, for instance because the agent's key is missing.
+    #[error("could not assemble the call")]
+    Context(#[source] ContextError),
     /// History could not be written.
     #[error("could not write to history")]
     History(#[source] HistoryError),
@@ -70,9 +74,10 @@ pub enum AgentError {
 }
 
 /// An agent outside any session, answering each query from a fresh context: no conversation is
-/// carried between queries (ADR 0006). Still without identity or tools.
+/// carried between queries (ADR 0006). Still without tools.
 #[derive(Debug, Clone)]
 pub struct FreeAgent {
+    context: Context,
     model: Arc<dyn ModelProvider>,
     history: Arc<dyn HistoryWriter>,
     observability: Observability,
@@ -80,16 +85,18 @@ pub struct FreeAgent {
 }
 
 impl FreeAgent {
-    /// A free agent calling `model`, writing to `history`, recording calls with `observability`,
-    /// and reading the time from `clock`.
+    /// A free agent assembling its calls with `context`, calling `model`, writing to `history`,
+    /// recording calls with `observability`, and reading the time from `clock`.
     #[must_use]
     pub fn new(
+        context: Context,
         model: Arc<dyn ModelProvider>,
         history: Arc<dyn HistoryWriter>,
         observability: Observability,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
+            context,
             model,
             history,
             observability,
@@ -97,19 +104,28 @@ impl FreeAgent {
         }
     }
 
-    /// Answer `query`. The query is written to history before the model is called; the answer
-    /// streams back, and when it ends the answer goes to history and the call to the ledger.
+    /// Ask `agent` the `query`. The query is written to history before the model is called; the
+    /// answer streams back, and when it ends the answer goes to history and the call to the
+    /// ledger.
     /// The answer is recorded only if it is read to its end: dropping it early cancels the model
     /// call and records nothing more.
     ///
     /// # Errors
+    /// [`AgentError::Context`] when the call cannot be assembled, for instance without the
+    /// agent's key; nothing is then written and the model is not called.
     /// [`AgentError::History`] when the query cannot be written to history; the model is then
     /// not called. Later failures arrive in the answer, as its last item.
-    #[tracing::instrument(skip_all, fields(query_id))]
-    pub async fn query(&self, query: Query) -> Result<Answer, AgentError> {
+    #[tracing::instrument(skip_all, fields(query_id, %agent))]
+    pub async fn query(&self, agent: AgentId, query: Query) -> Result<Answer, AgentError> {
         let id = QueryId::random();
         tracing::Span::current().record("query_id", tracing::field::display(id));
+        let call = self
+            .context
+            .assemble(agent, query.text())
+            .await
+            .map_err(AgentError::Context)?;
         self.write(
+            agent,
             id,
             HistoryEvent::Asked {
                 text: query.text().to_owned(),
@@ -117,27 +133,39 @@ impl FreeAgent {
         )
         .await
         .map_err(AgentError::History)?;
-        let reply = self.model.stream(ModelRequest::new(query.text()));
+        let reply = self.model.stream(call);
         Ok(answer(Answering {
             id,
-            agent: self.clone(),
+            agent,
+            free_agent: self.clone(),
             reply,
             text: String::new(),
         }))
     }
 
-    async fn write(&self, query: QueryId, event: HistoryEvent) -> Result<(), HistoryError> {
+    async fn write(
+        &self,
+        agent: AgentId,
+        query: QueryId,
+        event: HistoryEvent,
+    ) -> Result<(), HistoryError> {
         let entry = HistoryEntry {
             query,
+            agent,
             at: self.clock.now(),
             event,
         };
         self.history.write(entry).await
     }
 
-    async fn record(&self, query: QueryId, report: CallReport) -> Result<(), ObservabilityError> {
+    async fn record(
+        &self,
+        agent: AgentId,
+        query: QueryId,
+        report: CallReport,
+    ) -> Result<(), ObservabilityError> {
         self.observability
-            .record(query, self.clock.now(), report)
+            .record(agent, query, self.clock.now(), report)
             .await
             .map(drop)
     }
@@ -146,7 +174,8 @@ impl FreeAgent {
 /// A query whose answer is streaming.
 struct Answering {
     id: QueryId,
-    agent: FreeAgent,
+    agent: AgentId,
+    free_agent: FreeAgent,
     reply: ModelStream,
     /// The answer so far.
     text: String,
@@ -176,14 +205,18 @@ impl Answering {
     /// Record the whole answer in history and the call in the ledger, attempting both.
     async fn finish(self, report: CallReport) -> Result<(), AgentError> {
         let Self {
-            id, agent, text, ..
+            id,
+            agent,
+            free_agent,
+            text,
+            ..
         } = self;
-        let answered = agent
-            .write(id, HistoryEvent::Answered { text })
+        let answered = free_agent
+            .write(agent, id, HistoryEvent::Answered { text })
             .await
             .map_err(AgentError::History);
-        let recorded = agent
-            .record(id, report)
+        let recorded = free_agent
+            .record(agent, id, report)
             .await
             .map_err(AgentError::Observability);
         match (answered, recorded) {
@@ -199,11 +232,16 @@ impl Answering {
     /// Record in history that the answer broke off with `error`, and return `error`.
     async fn fail(self, error: AgentError) -> AgentError {
         let Self {
-            id, agent, text, ..
+            id,
+            agent,
+            free_agent,
+            text,
+            ..
         } = self;
         let reason = error_chain(&error);
-        if let Err(history) = agent
+        if let Err(history) = free_agent
             .write(
+                agent,
                 id,
                 HistoryEvent::Failed {
                     partial: text,
@@ -223,8 +261,8 @@ mod tests {
     use futures::{FutureExt, StreamExt, future::BoxFuture};
     use sietch_common::{FixedClock, Timestamp};
     use sietch_history::InMemoryHistory;
-    use sietch_model::{ModelId, ScriptedModel, Usage};
-    use sietch_observability::{InMemoryLedger, ModelPrice, PriceTable, UsdPerMillionTokens};
+    use sietch_model::{ModelId, ModelRequest, ScriptedModel, Usage};
+    use sietch_observability::{InMemoryLedger, PriceTable};
 
     use super::*;
 
@@ -238,27 +276,28 @@ mod tests {
     }
 
     fn model_id() -> ModelId {
-        ModelId::parse("claude-opus-5-5").unwrap()
+        test_support::model_id().unwrap()
     }
 
     fn prices() -> PriceTable {
-        let price = |dollars| UsdPerMillionTokens::parse(dollars).unwrap();
-        PriceTable::default().with(
-            model_id(),
-            ModelPrice {
-                input: price("5"),
-                output: price("25"),
-                cache_read: price("0.50"),
-                cache_write: price("6.25"),
-            },
-        )
+        test_support::prices().unwrap()
     }
 
-    fn world(model: ScriptedModel) -> World {
+    /// Liet and Duncan have a key and an identity; Thufir has neither.
+    async fn context() -> Context {
+        let imported = [
+            (AgentId::Liet, "I am Liet."),
+            (AgentId::Duncan, "I am Duncan."),
+        ];
+        Context::new(test_support::identity(&imported, &[]).await.unwrap())
+    }
+
+    async fn world(model: ScriptedModel) -> World {
         let model = Arc::new(model);
         let history = Arc::new(InMemoryHistory::default());
         let ledger = Arc::new(InMemoryLedger::default());
         let agent = FreeAgent::new(
+            context().await,
             model.clone(),
             history.clone(),
             Observability::new(prices(), ledger.clone()),
@@ -300,9 +339,14 @@ mod tests {
             Ok(ModelEvent::Text("I am ".into())),
             Ok(ModelEvent::Text("Liet.".into())),
             Ok(finished(model_id())),
-        ]));
+        ]))
+        .await;
 
-        let answer = world.agent.query(query("Who are you?")).await.unwrap();
+        let answer = world
+            .agent
+            .query(AgentId::Liet, query("Who are you?"))
+            .await
+            .unwrap();
         let events: Vec<_> = collect(answer)
             .await
             .into_iter()
@@ -320,7 +364,7 @@ mod tests {
         );
         assert_eq!(
             world.model.requests(),
-            vec![ModelRequest::new("Who are you?")]
+            vec![ModelRequest::new("Who are you?").with_system("I am Liet.")]
         );
 
         let entries = world.history.entries();
@@ -330,6 +374,7 @@ mod tests {
             vec![
                 HistoryEntry {
                     query: id,
+                    agent: AgentId::Liet,
                     at: AT,
                     event: HistoryEvent::Asked {
                         text: "Who are you?".into()
@@ -337,6 +382,7 @@ mod tests {
                 },
                 HistoryEntry {
                     query: id,
+                    agent: AgentId::Liet,
                     at: AT,
                     event: HistoryEvent::Answered {
                         text: "I am Liet.".into()
@@ -347,7 +393,7 @@ mod tests {
 
         let records = world.ledger.records();
         assert_eq!(records.len(), 1);
-        assert_eq!(records[0].query, id);
+        assert_eq!((records[0].query, records[0].agent), (id, AgentId::Liet));
         assert_eq!(records[0].reasoning, "Pedro wants a name.");
         assert_eq!(records[0].usage.cache_read_tokens, 30);
         // 10×5 + 20×25 + 30×0.5 + 40×6.25 = 815 dollars per million tokens
@@ -360,14 +406,32 @@ mod tests {
             ScriptedModel::new()
                 .reply([Ok(finished(model_id()))])
                 .reply([Ok(finished(model_id()))]),
-        );
+        )
+        .await;
 
-        collect(world.agent.query(query("one")).await.unwrap()).await;
-        collect(world.agent.query(query("two")).await.unwrap()).await;
+        collect(
+            world
+                .agent
+                .query(AgentId::Liet, query("one"))
+                .await
+                .unwrap(),
+        )
+        .await;
+        collect(
+            world
+                .agent
+                .query(AgentId::Liet, query("two"))
+                .await
+                .unwrap(),
+        )
+        .await;
 
         assert_eq!(
             world.model.requests(),
-            vec![ModelRequest::new("one"), ModelRequest::new("two")]
+            vec![
+                ModelRequest::new("one").with_system("I am Liet."),
+                ModelRequest::new("two").with_system("I am Liet.")
+            ]
         );
         let entries = world.history.entries();
         assert_ne!(entries[0].query, entries[2].query);
@@ -378,9 +442,17 @@ mod tests {
         let world = world(ScriptedModel::new().reply([
             Ok(ModelEvent::Text("I am".into())),
             Err(ModelError::Reply("connection reset".into())),
-        ]));
+        ]))
+        .await;
 
-        let events = collect(world.agent.query(query("Who are you?")).await.unwrap()).await;
+        let events = collect(
+            world
+                .agent
+                .query(AgentId::Liet, query("Who are you?"))
+                .await
+                .unwrap(),
+        )
+        .await;
 
         assert!(matches!(events[0], Ok(AnswerEvent::Text(_))));
         assert!(matches!(events[1], Err(AgentError::Model(_))));
@@ -397,9 +469,16 @@ mod tests {
 
     #[tokio::test]
     async fn a_reply_without_a_report_is_unfinished() {
-        let world = world(ScriptedModel::new().reply([Ok(ModelEvent::Text("I".into()))]));
+        let world = world(ScriptedModel::new().reply([Ok(ModelEvent::Text("I".into()))])).await;
 
-        let events = collect(world.agent.query(query("Who?")).await.unwrap()).await;
+        let events = collect(
+            world
+                .agent
+                .query(AgentId::Liet, query("Who?"))
+                .await
+                .unwrap(),
+        )
+        .await;
 
         assert!(matches!(events.last(), Some(Err(AgentError::Unfinished))));
         assert!(matches!(
@@ -413,9 +492,17 @@ mod tests {
         let other = ModelId::parse("unpriced").unwrap();
         let world = world(
             ScriptedModel::new().reply([Ok(ModelEvent::Text("hi".into())), Ok(finished(other))]),
-        );
+        )
+        .await;
 
-        let events = collect(world.agent.query(query("hello")).await.unwrap()).await;
+        let events = collect(
+            world
+                .agent
+                .query(AgentId::Liet, query("hello"))
+                .await
+                .unwrap(),
+        )
+        .await;
 
         assert!(matches!(
             events.last(),
@@ -443,16 +530,54 @@ mod tests {
     async fn a_query_that_cannot_be_written_is_not_asked() {
         let model = Arc::new(ScriptedModel::new().reply([Ok(finished(model_id()))]));
         let agent = FreeAgent::new(
+            context().await,
             model.clone(),
             Arc::new(BrokenHistory),
             Observability::new(prices(), Arc::new(InMemoryLedger::default())),
             Arc::new(FixedClock::at(AT)),
         );
 
-        let result = agent.query(query("hello")).await;
+        let result = agent.query(AgentId::Liet, query("hello")).await;
 
         assert!(matches!(result, Err(AgentError::History(_))));
         assert_eq!(model.requests(), vec![]);
+    }
+
+    #[tokio::test]
+    async fn each_agent_is_asked_with_its_own_core_and_recorded_as_itself() {
+        let world = world(
+            ScriptedModel::new()
+                .reply([Ok(finished(model_id()))])
+                .reply([Ok(finished(model_id()))]),
+        )
+        .await;
+
+        collect(
+            world
+                .agent
+                .query(AgentId::Duncan, query("Hi"))
+                .await
+                .unwrap(),
+        )
+        .await;
+
+        assert_eq!(
+            world.model.requests(),
+            vec![ModelRequest::new("Hi").with_system("I am Duncan.")]
+        );
+        assert_eq!(world.history.entries()[0].agent, AgentId::Duncan);
+        assert_eq!(world.ledger.records()[0].agent, AgentId::Duncan);
+    }
+
+    #[tokio::test]
+    async fn an_agent_without_a_key_is_not_asked() {
+        let world = world(ScriptedModel::new().reply([Ok(finished(model_id()))])).await;
+
+        let result = world.agent.query(AgentId::Thufir, query("Hi")).await;
+
+        assert!(matches!(result, Err(AgentError::Context(_))));
+        assert_eq!(world.model.requests(), vec![]);
+        assert_eq!(world.history.entries(), vec![]);
     }
 
     #[test]

@@ -1,0 +1,25 @@
+[package]
+name = "sietch_secrets"
+description = "Secrets of the sietch: where each agent's key comes from, and the crypto it unlocks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+age = { workspace = true }
+futures = { workspace = true }
+secrecy = { workspace = true }
+sietch_common = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util"] }
+tracing = { workspace = true }
+my-workspace-hack.workspace = true
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt"] }
+
+[lints]
+workspace = true

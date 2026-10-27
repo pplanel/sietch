@@ -10,18 +10,19 @@ use axum::{
 };
 use http_body_util::BodyExt;
 use secrecy::SecretString;
-use sietch::router;
+use sietch::{Served, router};
 use sietch_agents::FreeAgent;
 use sietch_auth::{Auth, InMemoryAuth, TokenAuth};
-use sietch_common::{FixedClock, Timestamp};
+use sietch_common::{AgentId, FixedClock, Timestamp};
+use sietch_context::Context;
 use sietch_history::{HistoryEvent, InMemoryHistory};
-use sietch_model::{CallReport, ModelError, ModelEvent, ModelId, ScriptedModel, Usage};
-use sietch_observability::{
-    InMemoryLedger, ModelPrice, Observability, PriceTable, UsdPerMillionTokens,
+use sietch_model::{
+    CallReport, ModelError, ModelEvent, ModelId, ModelRequest, ScriptedModel, Usage,
 };
+use sietch_observability::{InMemoryLedger, Observability};
 use tower::ServiceExt;
 
-const ASK_HI: &str = r#"{"query": "Hi"}"#;
+const ASK_HI: &str = r#"{"agent": "liet", "query": "Hi"}"#;
 
 struct World {
     model: Arc<ScriptedModel>,
@@ -42,24 +43,32 @@ impl World {
 }
 
 fn model_id() -> anyhow::Result<ModelId> {
-    Ok(ModelId::parse("claude-opus-5-5")?)
+    test_support::model_id()
 }
 
-fn world(auth: impl Auth + 'static, model: ScriptedModel) -> anyhow::Result<World> {
-    let price = UsdPerMillionTokens::parse;
-    let prices = PriceTable::default().with(
-        model_id()?,
-        ModelPrice {
-            input: price("5")?,
-            output: price("25")?,
-            cache_read: price("0.50")?,
-            cache_write: price("6.25")?,
-        },
-    );
+/// A daemon hosting every agent that has an identity: Liet and Duncan. Thufir has none.
+async fn world(auth: impl Auth + 'static, model: ScriptedModel) -> anyhow::Result<World> {
+    world_serving(auth, model, None).await
+}
+
+/// A daemon started for `only`, as `sietch --as <agent>`, or hosting all when it is `None`.
+async fn world_serving(
+    auth: impl Auth + 'static,
+    model: ScriptedModel,
+    only: Option<AgentId>,
+) -> anyhow::Result<World> {
+    let prices = test_support::prices()?;
     let model = Arc::new(model);
     let history = Arc::new(InMemoryHistory::default());
     let ledger = Arc::new(InMemoryLedger::default());
+    let imported = [
+        (AgentId::Liet, "I am Liet."),
+        (AgentId::Duncan, "I am Duncan."),
+    ];
+    let identity = test_support::identity(&imported, &[]).await?;
+    let served = Served::resolve(&identity, only).await?;
     let agent = FreeAgent::new(
+        Context::new(identity),
         model.clone(),
         history.clone(),
         Observability::new(prices, ledger.clone()),
@@ -69,7 +78,7 @@ fn world(auth: impl Auth + 'static, model: ScriptedModel) -> anyhow::Result<Worl
         model,
         history,
         ledger,
-        router: router(Arc::new(auth), agent),
+        router: router(Arc::new(auth), agent, served),
     })
 }
 
@@ -99,7 +108,7 @@ async fn body(response: Response) -> anyhow::Result<String> {
 
 #[tokio::test]
 async fn an_authenticated_query_streams_the_answer_as_sse() -> anyhow::Result<()> {
-    let world = world(TokenAuth::new(SecretString::from("tok")), liet()?)?;
+    let world = world(TokenAuth::new(SecretString::from("tok")), liet()?).await?;
 
     let response = world.send(Some("tok"), ASK_HI).await?;
 
@@ -122,12 +131,16 @@ async fn an_authenticated_query_streams_the_answer_as_sse() -> anyhow::Result<()
         }
     );
     assert_eq!(world.ledger.records().len(), 1);
+    assert_eq!(
+        world.model.requests(),
+        vec![ModelRequest::new("Hi").with_system("I am Liet.")]
+    );
     Ok(())
 }
 
 #[tokio::test]
 async fn a_call_without_a_token_is_refused_before_the_model() -> anyhow::Result<()> {
-    let world = world(InMemoryAuth::accepting_all(), liet()?)?;
+    let world = world(InMemoryAuth::accepting_all(), liet()?).await?;
 
     let response = world.send(None, ASK_HI).await?;
 
@@ -140,7 +153,7 @@ async fn a_call_without_a_token_is_refused_before_the_model() -> anyhow::Result<
 
 #[tokio::test]
 async fn a_wrong_token_is_refused() -> anyhow::Result<()> {
-    let world = world(TokenAuth::new(SecretString::from("tok")), liet()?)?;
+    let world = world(TokenAuth::new(SecretString::from("tok")), liet()?).await?;
 
     let response = world.send(Some("nope"), ASK_HI).await?;
 
@@ -151,7 +164,7 @@ async fn a_wrong_token_is_refused() -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn auth_is_checked_before_the_body() -> anyhow::Result<()> {
-    let world = world(InMemoryAuth::refusing_all(), liet()?)?;
+    let world = world(InMemoryAuth::refusing_all(), liet()?).await?;
 
     let response = world.send(Some("x"), "not json").await?;
 
@@ -161,7 +174,7 @@ async fn auth_is_checked_before_the_body() -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn a_credential_that_is_not_a_bearer_token_is_refused() -> anyhow::Result<()> {
-    let world = world(InMemoryAuth::accepting_all(), liet()?)?;
+    let world = world(InMemoryAuth::accepting_all(), liet()?).await?;
     let request = Request::post("/query")
         .header(header::CONTENT_TYPE, "application/json")
         .header(header::AUTHORIZATION, "Basic cGVkcm86dG9r")
@@ -177,8 +190,13 @@ async fn a_credential_that_is_not_a_bearer_token_is_refused() -> anyhow::Result<
 
 #[tokio::test]
 async fn a_blank_or_malformed_query_is_a_bad_request() -> anyhow::Result<()> {
-    for bad in [r#"{"query": "  "}"#, r#"{"question": "Hi"}"#] {
-        let world = world(InMemoryAuth::accepting_all(), liet()?)?;
+    for bad in [
+        r#"{"agent": "liet", "query": "  "}"#,
+        r#"{"agent": "liet", "question": "Hi"}"#,
+        r#"{"query": "Hi"}"#,
+        r#"{"agent": "paul", "query": "Hi"}"#,
+    ] {
+        let world = world(InMemoryAuth::accepting_all(), liet()?).await?;
         let response = world.send(Some("x"), bad).await?;
         assert!(
             response.status().is_client_error(),
@@ -196,7 +214,7 @@ async fn a_reply_that_breaks_off_ends_with_an_error_event() -> anyhow::Result<()
         Ok(ModelEvent::Text("Hel".into())),
         Err(ModelError::Reply("connection reset".into())),
     ]);
-    let world = world(InMemoryAuth::accepting_all(), model)?;
+    let world = world(InMemoryAuth::accepting_all(), model).await?;
 
     let response = world.send(Some("x"), ASK_HI).await?;
 
@@ -212,7 +230,7 @@ async fn a_reply_that_breaks_off_ends_with_an_error_event() -> anyhow::Result<()
 
 #[tokio::test]
 async fn an_answer_is_recorded_even_if_the_client_leaves() -> anyhow::Result<()> {
-    let world = world(InMemoryAuth::accepting_all(), liet()?)?;
+    let world = world(InMemoryAuth::accepting_all(), liet()?).await?;
 
     let response = world.send(Some("x"), ASK_HI).await?;
     let mut stream = response.into_body();
@@ -235,5 +253,49 @@ async fn an_answer_is_recorded_even_if_the_client_leaves() -> anyhow::Result<()>
         }
     );
     assert_eq!(world.ledger.records().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn each_agent_answers_with_its_own_core() -> anyhow::Result<()> {
+    let world = world(InMemoryAuth::accepting_all(), liet()?).await?;
+
+    let response = world
+        .send(Some("x"), r#"{"agent": "duncan", "query": "Hi"}"#)
+        .await?;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    body(response).await?;
+    assert_eq!(
+        world.model.requests(),
+        vec![ModelRequest::new("Hi").with_system("I am Duncan.")]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_daemon_started_for_one_agent_refuses_the_others() -> anyhow::Result<()> {
+    let world = world_serving(InMemoryAuth::accepting_all(), liet()?, Some(AgentId::Liet)).await?;
+
+    let response = world
+        .send(Some("x"), r#"{"agent": "duncan", "query": "Hi"}"#)
+        .await?;
+
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(world.model.requests(), vec![]);
+    assert_eq!(world.history.entries(), vec![]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_agent_without_an_identity_is_not_served() -> anyhow::Result<()> {
+    let world = world(InMemoryAuth::accepting_all(), liet()?).await?;
+
+    let response = world
+        .send(Some("x"), r#"{"agent": "thufir", "query": "Hi"}"#)
+        .await?;
+
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(world.model.requests(), vec![]);
     Ok(())
 }
