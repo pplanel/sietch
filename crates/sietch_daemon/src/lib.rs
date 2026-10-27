@@ -16,4 +16,7 @@ pub use health::{HealthReport, HealthView, ServiceHealth};
 pub use logging::{LoggingError, start_logging};
 pub use registry::{Registry, RegistryError, SupervisionPolicy};
 pub use service::{Health, Service, ServiceError, Status, Supervisor};
-pub use services::{ApprovalsService, ChatService, HealthService, Served, ServedError};
+pub use services::{
+    ApprovalsService, ChatService, GuardrailsService, GuardrailsServiceError, HealthService,
+    Served, ServedError,
+};

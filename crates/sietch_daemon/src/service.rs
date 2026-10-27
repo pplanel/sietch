@@ -143,6 +143,12 @@ impl Supervisor {
         (supervisor, read)
     }
 
+    /// How often the service is expected to report.
+    #[must_use]
+    pub const fn heartbeat(&self) -> Duration {
+        self.heartbeat
+    }
+
     /// The service is ready: the next service may start.
     pub fn ready(&self) {
         self.send(Report::Running(Health::up()));

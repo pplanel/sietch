@@ -57,7 +57,12 @@ impl Notifier for TerminalNotifier {
         let written = writeln!(
             out,
             "sietch: {} waits for your approval ({}): {}. Why: {}",
-            approval.agent, approval.id, approval.what, approval.why
+            approval
+                .agent
+                .map_or_else(|| "a proposal".to_owned(), |agent| agent.to_string()),
+            approval.id,
+            approval.what,
+            approval.why
         )
         .and_then(|()| out.flush())
         .map_err(NotifyError);

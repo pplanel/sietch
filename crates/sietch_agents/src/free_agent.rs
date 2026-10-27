@@ -12,7 +12,7 @@ use sietch_model::{
 use sietch_observability::{Observability, ObservabilityError};
 use sietch_tools::Tools;
 
-use crate::{Diary, GuardrailsHook, Hook, Verdict};
+use crate::{Diary, Hook, Verdict, middleware::GuardrailsHook};
 
 /// The most model calls one answer may take; a loop of tools past it is cut.
 const MAX_TURNS: usize = 32;

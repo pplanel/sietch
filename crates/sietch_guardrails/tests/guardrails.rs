@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use sietch_guardrails::{Action, Decision, Guardrails};
+use sietch_guardrails::{Action, Decision, Effect, Guardrails, ProjectRule, Replica, Rule};
 
 const BASE: &str = r#"{"rules": [
     {"effect": "deny", "under": "/work/secrets", "reason": "secrets are off limits"},
@@ -113,4 +113,51 @@ fn an_invalid_base_is_an_error() {
         Guardrails::from_json(r#"{"rules": [{"effect": "deny", "actions": ["reads"]}]}"#).is_err(),
         "a misspelled kind must not silently match nothing"
     );
+}
+
+fn rule(effect: Effect, under: Option<&str>) -> Rule {
+    Rule {
+        effect,
+        actions: Vec::new(),
+        under: under.map(PathBuf::from),
+        command: None,
+        reason: Some("project rule".into()),
+    }
+}
+
+#[test]
+fn a_project_rule_applies_only_under_its_project() -> anyhow::Result<()> {
+    let write = |path: &str| Action::Write {
+        path: PathBuf::from(path),
+    };
+    let guardrails = guardrails()?.with_projects(vec![ProjectRule {
+        project: PathBuf::from("/work/notes"),
+        rule: rule(Effect::Allow, None),
+    }]);
+    assert_eq!(
+        guardrails.decide(&write("/work/notes/today.md")),
+        Decision::Allow
+    );
+    assert!(matches!(
+        guardrails.decide(&write("/work/other/today.md")),
+        Decision::Ask(_)
+    ));
+    assert!(matches!(
+        guardrails.decide(&write("/work/notes-old/x.md")),
+        Decision::Ask(_)
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_replaced_replica_decides_anew_without_rebuilding_who_holds_it() -> anyhow::Result<()> {
+    let replica = Replica::new(Guardrails::default());
+    let held = replica.clone();
+    assert!(matches!(
+        held.current().decide(&read("/work/a")),
+        Decision::Ask(_)
+    ));
+    replica.replace(guardrails()?);
+    assert_eq!(held.current().decide(&read("/work/a")), Decision::Allow);
+    Ok(())
 }

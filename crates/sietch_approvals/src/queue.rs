@@ -57,13 +57,25 @@ pub enum Status {
     Expired,
 }
 
+/// What an approval is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    /// An action an agent waits to take; it expires when nobody waits for it.
+    Action,
+    /// A project rule; it waits for Pedro however long it takes.
+    ProjectRule,
+}
+
 /// Something only Pedro can decide.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Approval {
     /// Its id.
     pub id: ApprovalId,
-    /// The agent that asks.
-    pub agent: AgentId,
+    /// What it is about.
+    pub kind: Kind,
+    /// The agent that asks, when it is an agent.
+    pub agent: Option<AgentId>,
     /// What it asks to do.
     pub what: String,
     /// Why it needs Pedro.
@@ -136,14 +148,14 @@ impl Approvals {
     /// Ask Pedro whether `agent` may do `what`, needed because `why`, and wait for the answer.
     ///
     /// # Errors
-    /// [`ApprovalError::State`] when the approval cannot be kept or read.
+    /// As [`Self::submit`] and [`Self::wait`].
     pub async fn ask(
         &self,
         agent: AgentId,
         what: String,
         why: String,
     ) -> Result<Answer, ApprovalError> {
-        let id = self.submit(agent, what, why).await?;
+        let id = self.submit(Kind::Action, Some(agent), what, why).await?;
         let answer = self.wait(id).await?;
         if answer != Answer::TimedOut {
             return Ok(answer);
@@ -157,30 +169,37 @@ impl Approvals {
     }
 
     /// Expire every action still waiting: run when a daemon starts, since no asker survives a
-    /// restart.
+    /// restart. Project rules keep waiting.
     ///
     /// # Errors
     /// [`ApprovalError::State`] when the state fails.
     pub async fn expire_waiting_actions(&self) -> Result<usize, ApprovalError> {
         let mut expired = 0;
         for approval in self.pending()? {
-            if self.settle(approval.id, Status::Expired).await.is_ok() {
+            if approval.kind == Kind::Action
+                && self.settle(approval.id, Status::Expired).await.is_ok()
+            {
                 expired += 1;
             }
         }
         Ok(expired)
     }
 
-    /// Put `what`, needed because `why`, in Pedro's queue on behalf of `agent`, and alert him;
-    /// its id. An alert that fails is logged and the approval waits all the same.
-    async fn submit(
+    /// Put `what`, needed because `why`, in Pedro's queue, on behalf of `agent` if an agent asks,
+    /// and alert him; its id. An alert that fails is logged and the approval waits all the same.
+    ///
+    /// # Errors
+    /// [`ApprovalError::State`] when the approval cannot be kept.
+    pub async fn submit(
         &self,
-        agent: AgentId,
+        kind: Kind,
+        agent: Option<AgentId>,
         what: String,
         why: String,
     ) -> Result<ApprovalId, ApprovalError> {
         let approval = Approval {
             id: ApprovalId(Uuid::new_v4()),
+            kind,
             agent,
             what,
             why,
@@ -197,7 +216,11 @@ impl Approvals {
     }
 
     /// Where approval `id` stands now.
-    fn status(&self, id: ApprovalId) -> Result<Status, ApprovalError> {
+    ///
+    /// # Errors
+    /// [`ApprovalError::NotFound`] when there is no such approval; [`ApprovalError::State`] when
+    /// it cannot be read.
+    pub fn status(&self, id: ApprovalId) -> Result<Status, ApprovalError> {
         self.state
             .snapshot()
             .get::<Approval>(&id.key()?)?
@@ -206,7 +229,11 @@ impl Approvals {
     }
 
     /// Wait for Pedro's answer to approval `id`, at most the queue's timeout.
-    async fn wait(&self, id: ApprovalId) -> Result<Answer, ApprovalError> {
+    ///
+    /// # Errors
+    /// [`ApprovalError::NotFound`] when the approval is gone; [`ApprovalError::State`] when the
+    /// state fails.
+    pub async fn wait(&self, id: ApprovalId) -> Result<Answer, ApprovalError> {
         let mut watching = self.state.clone();
         let wait = async {
             loop {

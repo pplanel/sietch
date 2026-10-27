@@ -1,8 +1,11 @@
 //! The guardrails base: ordered rules, the first that matches decides.
 
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::{Arc, PoisonError, RwLock},
+};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{Action, ActionKind};
 
@@ -22,7 +25,7 @@ pub enum Decision {
 }
 
 /// What a rule does with the actions it matches.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Effect {
     /// Let them run.
@@ -39,29 +42,49 @@ pub enum Effect {
 /// command runs in, not the paths among the command's arguments; `command` matches the text the
 /// command starts with, so a `deny` on `rm` does not catch `/bin/rm` or `env rm`. Safety comes
 /// from `allow` rules being narrow, since whatever no rule covers is left to Pedro.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {
     /// What happens to a matching action.
     pub effect: Effect,
     /// The kinds of action it covers; every kind when empty.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<ActionKind>,
     /// The action's path must sit under this one.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub under: Option<PathBuf>,
     /// For `run`: the command must start with this text, as a whole word.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
     /// Why, shown to the agent when the rule denies or asks.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
 
-/// The guardrails: a base of rules, read in order.
+/// A rule that applies to one project only: to the actions whose path sits under the project's
+/// root. It exists only once Pedro approved it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRule {
+    /// The project's root.
+    pub project: PathBuf,
+    /// The rule.
+    pub rule: Rule,
+}
+
+/// The base of rules, as it is written and kept: `{"rules": [...]}`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Base {
+    /// The rules, read in order.
+    pub rules: Vec<Rule>,
+}
+
+/// The guardrails: the base and the project rules merged into it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Guardrails {
-    rules: Vec<Rule>,
+    base: Base,
+    projects: Vec<ProjectRule>,
 }
 
 /// Why a guardrails base could not be read.
@@ -73,10 +96,13 @@ pub enum GuardrailsError {
 }
 
 impl Guardrails {
-    /// The guardrails with `rules`, read in order.
+    /// The guardrails with the base `rules`, read in order.
     #[must_use]
     pub const fn new(rules: Vec<Rule>) -> Self {
-        Self { rules }
+        Self {
+            base: Base { rules },
+            projects: Vec::new(),
+        }
     }
 
     /// The guardrails from a JSON base: `{"rules": [...]}`.
@@ -84,21 +110,40 @@ impl Guardrails {
     /// # Errors
     /// [`GuardrailsError::Parse`] when `json` is not such a base.
     pub fn from_json(json: &str) -> Result<Self, GuardrailsError> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Base {
-            rules: Vec<Rule>,
-        }
         let base: Base = serde_json::from_str(json).map_err(GuardrailsError::Parse)?;
         Ok(Self::new(base.rules))
     }
 
-    /// The decision for `action`: the first rule that matches decides. When none does, Pedro
-    /// decides.
+    /// These guardrails with `projects` merged in: each applies only under its project's root.
+    #[must_use]
+    pub fn with_projects(mut self, projects: Vec<ProjectRule>) -> Self {
+        self.projects = projects;
+        self
+    }
+
+    /// The base.
+    #[must_use]
+    pub const fn base(&self) -> &Base {
+        &self.base
+    }
+
+    /// The project rules merged in.
+    #[must_use]
+    pub fn projects(&self) -> &[ProjectRule] {
+        &self.projects
+    }
+
+    /// The decision for `action`. The rules of the project the action falls in come first, as
+    /// Pedro approved them for it; then the base. The first rule that matches decides; when none
+    /// does, Pedro decides.
     #[must_use]
     pub fn decide(&self, action: &Action) -> Decision {
-        self.rules
+        let path = action.path();
+        self.projects
             .iter()
+            .filter(|project| path.is_absolute() && path.starts_with(&project.project))
+            .map(|project| &project.rule)
+            .chain(&self.base.rules)
             .find(|rule| rule.matches(action))
             .map_or_else(
                 || Decision::Ask(format!("no rule covers this {}", action.kind())),
@@ -115,6 +160,38 @@ impl Guardrails {
                     }
                 },
             )
+    }
+}
+
+/// The guardrails a daemon decides from: its replica, the copy it keeps until the next sync.
+///
+/// A decision costs no network round trip. Replacing it takes effect on the next decision. Cheap
+/// to clone; clones share one replica.
+#[derive(Debug, Clone, Default)]
+pub struct Replica(Arc<RwLock<Arc<Guardrails>>>);
+
+impl Replica {
+    /// A replica holding `guardrails`.
+    #[must_use]
+    pub fn new(guardrails: Guardrails) -> Self {
+        Self(Arc::new(RwLock::new(Arc::new(guardrails))))
+    }
+
+    /// The guardrails as they are now.
+    #[must_use]
+    pub fn current(&self) -> Arc<Guardrails> {
+        Arc::clone(&self.0.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Replace the guardrails, as of the next decision.
+    pub fn replace(&self, guardrails: Guardrails) {
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(guardrails);
+    }
+}
+
+impl From<Guardrails> for Replica {
+    fn from(guardrails: Guardrails) -> Self {
+        Self::new(guardrails)
     }
 }
 

@@ -36,7 +36,6 @@ tracing-subscriber = { workspace = true }
 my-workspace-hack.workspace = true
 
 [dev-dependencies]
-sietch_common = { workspace = true }
 test_support = { workspace = true }
 anyhow = { workspace = true }
 http-body-util = { workspace = true }
