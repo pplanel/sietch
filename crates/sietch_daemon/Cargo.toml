@@ -1,0 +1,29 @@
+[package]
+name = "sietch_daemon"
+description = "The daemon core: what the daemon does, as an in-process interface, with no transport"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+sietch_agents = { workspace = true }
+sietch_common = { workspace = true }
+sietch_identity = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+my-workspace-hack.workspace = true
+
+[dev-dependencies]
+test_support = { workspace = true }
+anyhow = { workspace = true }
+futures = { workspace = true }
+sietch_context = { workspace = true }
+sietch_history = { workspace = true }
+sietch_model = { workspace = true }
+sietch_observability = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[lints]
+workspace = true

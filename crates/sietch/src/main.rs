@@ -5,16 +5,18 @@ use std::{path::PathBuf, sync::Arc};
 
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
-use sietch::{Config, Directories, Served, log_filter, router};
+use sietch::{Config, Directories, log_filter};
 use sietch_agents::FreeAgent;
 use sietch_auth::TokenAuth;
 use sietch_common::{AgentId, SystemClock};
 use sietch_context::Context;
+use sietch_daemon::{Daemon, Served};
 use sietch_history::LocalHistory;
 use sietch_identity::{Identity, Import, LocalIdentityStore};
 use sietch_model::AnthropicModel;
 use sietch_observability::{LocalLedger, Observability};
 use sietch_secrets::KeyFiles;
+use sietch_transport::router;
 
 /// The sietch daemon: the body where Liet, Duncan and Thufir live.
 #[derive(Debug, Parser)]
@@ -131,7 +133,10 @@ async fn serve(only: Option<AgentId>) -> anyhow::Result<()> {
         Arc::new(SystemClock),
     );
     let agents: Vec<_> = served.agents().collect();
-    let app = router(Arc::new(TokenAuth::new(config.api_token)), agent, served);
+    let app = router(
+        Arc::new(TokenAuth::new(config.api_token)),
+        Daemon::new(agent, served),
+    );
 
     let listener = tokio::net::TcpListener::bind(config.listen)
         .await

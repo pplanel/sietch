@@ -1,4 +1,4 @@
-//! The HTTP API for clients.
+//! The HTTP transport for clients.
 //!
 //! `POST /query` with `Authorization: Bearer <token>` and a body `{"agent": "liet", "query":
 //! "..."}` answers as a server-sent event stream: `reasoning` and `text` events carry `{"text":
@@ -25,12 +25,11 @@ use axum_extra::{
 use futures::{StreamExt, stream};
 use serde::Deserialize;
 use serde_json::json;
-use sietch_agents::{AgentError, Answer, AnswerEvent, FreeAgent, Query};
+use sietch_agents::{AgentError, Answer, AnswerEvent};
 use sietch_auth::{Auth, AuthError, Credential};
 use sietch_common::{AgentId, error_chain};
+use sietch_daemon::{Daemon, DaemonError};
 use tokio::sync::mpsc;
-
-use crate::Served;
 
 /// How many answer events wait for a slow client before the turn waits for it.
 const ANSWER_BUFFER: usize = 32;
@@ -38,20 +37,14 @@ const ANSWER_BUFFER: usize = 32;
 #[derive(Debug, Clone)]
 struct AppState {
     auth: Arc<dyn Auth>,
-    agent: FreeAgent,
-    served: Served,
+    daemon: Daemon,
 }
 
-/// The API, authenticating callers with `auth` and answering queries to the `served` agents with
-/// `agent`.
-pub fn router(auth: Arc<dyn Auth>, agent: FreeAgent, served: Served) -> Router {
+/// The HTTP API over `daemon`, authenticating callers with `auth`.
+pub fn router(auth: Arc<dyn Auth>, daemon: Daemon) -> Router {
     Router::new()
         .route("/query", post(query))
-        .with_state(AppState {
-            auth,
-            agent,
-            served,
-        })
+        .with_state(AppState { auth, daemon })
 }
 
 #[derive(Debug, Deserialize)]
@@ -60,11 +53,6 @@ struct QueryBody {
     agent: AgentId,
     query: String,
 }
-
-/// The agent asked for is not one this daemon serves.
-#[derive(Debug, thiserror::Error)]
-#[error("this daemon does not serve {0}")]
-struct NotServed(AgentId);
 
 /// Proof that the caller presented a credential the API's [`Auth`] accepted. Only the extractor
 /// builds one, so a handler that takes it cannot run for an unauthenticated caller. Being a
@@ -123,19 +111,11 @@ async fn query(
     State(state): State<AppState>,
     body: Result<Json<QueryBody>, JsonRejection>,
 ) -> Response {
-    let (agent, query) = match body {
-        Ok(Json(body)) => {
-            if !state.served.contains(body.agent) {
-                return failure(StatusCode::NOT_FOUND, &NotServed(body.agent));
-            }
-            match Query::parse(body.query) {
-                Ok(query) => (body.agent, query),
-                Err(error) => return failure(StatusCode::BAD_REQUEST, &error),
-            }
-        }
+    let body = match body {
+        Ok(Json(body)) => body,
         Err(rejection) => return failure(rejection.status(), &rejection),
     };
-    match state.agent.query(agent, query).await {
+    match state.daemon.query(body.agent, body.query).await {
         Ok(answer) => {
             let (client, events) = mpsc::channel(ANSWER_BUFFER);
             // Detached on purpose: the turn outlives the request, so an answer whose client left
@@ -152,9 +132,20 @@ async fn query(
                 .into_response()
         }
         Err(error) => {
-            tracing::error!(error = %error_chain(&error), "could not start the query");
-            failure(StatusCode::INTERNAL_SERVER_ERROR, &error)
+            if matches!(error, DaemonError::Agent(_)) {
+                tracing::error!(error = %error_chain(&error), "could not start the query");
+            }
+            failure(status(&error), &error)
         }
+    }
+}
+
+/// The HTTP status a refused query answers with.
+const fn status(error: &DaemonError) -> StatusCode {
+    match error {
+        DaemonError::NotServed(_) => StatusCode::NOT_FOUND,
+        DaemonError::InvalidQuery(_) => StatusCode::BAD_REQUEST,
+        DaemonError::Agent(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
 

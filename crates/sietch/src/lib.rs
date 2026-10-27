@@ -1,9 +1,6 @@
-//! The sietch daemon: its configuration, which agents it serves and its HTTP API.
+//! The sietch binary's library half: the daemon's configuration. The core is `sietch_daemon`, and
+//! the ways to reach it are in `sietch_transport`.
 
-mod api;
 mod config;
-mod served;
 
-pub use api::router;
 pub use config::{Config, ConfigError, Directories, ModelConfig, log_filter};
-pub use served::{Served, ServedError};

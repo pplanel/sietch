@@ -10,16 +10,17 @@ use axum::{
 };
 use http_body_util::BodyExt;
 use secrecy::SecretString;
-use sietch::{Served, router};
 use sietch_agents::FreeAgent;
 use sietch_auth::{Auth, InMemoryAuth, TokenAuth};
 use sietch_common::{AgentId, FixedClock, Timestamp};
 use sietch_context::Context;
+use sietch_daemon::{Daemon, Served};
 use sietch_history::{HistoryEvent, InMemoryHistory};
 use sietch_model::{
     CallReport, ModelError, ModelEvent, ModelId, ModelRequest, ScriptedModel, Usage,
 };
 use sietch_observability::{InMemoryLedger, Observability};
+use sietch_transport::router;
 use tower::ServiceExt;
 
 const ASK_HI: &str = r#"{"agent": "liet", "query": "Hi"}"#;
@@ -78,7 +79,7 @@ async fn world_serving(
         model,
         history,
         ledger,
-        router: router(Arc::new(auth), agent, served),
+        router: router(Arc::new(auth), Daemon::new(agent, served)),
     })
 }
 

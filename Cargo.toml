@@ -41,11 +41,13 @@ sietch_agents = { path = "crates/sietch_agents" }
 sietch_auth = { path = "crates/sietch_auth" }
 sietch_common = { path = "crates/sietch_common" }
 sietch_context = { path = "crates/sietch_context" }
+sietch_daemon = { path = "crates/sietch_daemon" }
 sietch_history = { path = "crates/sietch_history" }
 sietch_identity = { path = "crates/sietch_identity" }
 sietch_model = { path = "crates/sietch_model" }
 sietch_observability = { path = "crates/sietch_observability" }
 sietch_secrets = { path = "crates/sietch_secrets" }
+sietch_transport = { path = "crates/sietch_transport" }
 test_support = { path = "crates/test_support" }
 
 # Seals each agent's identity with its own key (ADR 0002), inside sietch_secrets only; not hand-rolled crypto.
