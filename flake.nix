@@ -97,11 +97,22 @@
               ]
               ++ crateFiles);
           };
+
+        sietch = craneLib.buildPackage (individualCrateArgs
+          // {
+            pname = "sietch";
+            cargoExtraArgs = "-p server";
+            src = fileSetForCrate [
+              (craneLib.fileset.commonCargoSources ./crates/sietch)
+            ];
+          });
       in {
         formatter = pkgs.nixfmt-rfc-style;
 
         # Build checks run via `nix flake check`
         checks = {
+          inherit sietch;
+
           workspace-clippy = craneLibNightly.cargoClippy (commonArgs
             // {
               inherit cargoArtifacts;
@@ -136,6 +147,8 @@
         };
 
         packages = {
+          inherit sietch;
+          default = sietch;
         };
 
         devShells.default = craneLib.devShell {
