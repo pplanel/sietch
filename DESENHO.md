@@ -99,7 +99,7 @@ flowchart LR
 | Observabilidade | Tokens, cache, raciocínio resumido, ledger de custo. | — | [D] 20, 48 |
 | Modelo | Só Anthropic na v1. | `ModelProvider` | [D] 42 |
 | Histórico | Escrita e leitura; a leitura vira uma capacidade de busca, e o contexto recebe só o que foi achado. | `HistoryWriter`, `HistoryReader` | [D] 25, 53 |
-| Subagentes | Trabalhadores sem identidade; o agente independente é um sem pai. | — | [D] 43 |
+| Subagentes | Trabalhadores sem identidade, definidos por um `agent.md` do catálogo (o mesmo artefato do perfil); o agente independente é um sem pai. | — | [D] 43, 65 |
 
 ## 4. Camadas do contexto
 
@@ -214,7 +214,7 @@ sequenceDiagram
   Note over P1: ao voltar, vira proxy
 ```
 
-Ações com efeito do turno interrompido não se repetem sem checagem. [D] 55, 57, 59, 60
+O turno recomeça sem refazer nenhuma tool interrompida; o agente decide com o que está no histórico [D] 66. O proxy que assume é o primeiro saudável numa lista de prioridade configurada pelo Pedro [D] 67. [D] 55, 57, 59, 60
 
 ### 5.8 Guardrails mudando
 
@@ -226,9 +226,6 @@ O Pedro edita a base → serviço único → réplicas sincronizam. Uma edição
 |---|---|
 | Limite de contexto de uma sessão longa | [D] 44 |
 | Ordem das camadas do contexto (depois de medir) | [D] 52 |
-| O perfil (`agent.md`) e a definição de subagente são o mesmo artefato? | Q64 |
-| Como o principal sabe que uma ação com efeito já rodou, num turno interrompido | 5.7 |
-| Ordem de prioridade entre os proxies para tomar o lease | 5.7 |
 | Adaptadores concretos: autenticação, notificação, storages, `SecretStorage` | traits decididos |
 | Evolução do self e dreaming | fora de escopo |
 | Primeira fatia de desenvolvimento | depois de aprovar este desenho |
