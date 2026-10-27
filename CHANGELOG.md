@@ -2,6 +2,12 @@
 
 All notable changes to this workspace will be documented in this file.
 
+## [0.2.1] - 2026-10-27
+
+### Bug Fixes
+
+- Flake default package ([`a2fc162`](https://github.com/org/repo/commit/a2fc1628715d6c40c1357bce5d56cd04e84b67d4))
+
 ## [0.2.0] - 2026-10-27
 
 ### Features
