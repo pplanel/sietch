@@ -2,6 +2,21 @@
 
 All notable changes to this workspace will be documented in this file.
 
+## [0.2.0] - 2026-10-27
+
+### Features
+
+- **(sietch)** Free agent query, end to end ([`b86044f`](https://github.com/org/repo/commit/b86044f702b6855f018145495e4a79e4c1811bf7))
+
+### Bug Fixes
+
+- **(sietch)** Record an answer even if the client disconnects ([`9e4110e`](https://github.com/org/repo/commit/9e4110e0de530eef585ec51436c18584bc05bc0f))
+
+### Refactoring
+
+- **(sietch)** Authenticate API calls with a typed extractor ([`760b938`](https://github.com/org/repo/commit/760b938729842a2266d6dfd385b93ac6c8507144))
+- **(sietch)** Read the bearer token as a typed header ([`3853670`](https://github.com/org/repo/commit/38536707fdbeabcc28b132dfa08636035fd0ea76))
+
 ## [0.1.1] - 2026-10-27
 
 ### Bug Fixes
