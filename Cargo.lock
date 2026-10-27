@@ -1026,7 +1026,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "my-workspace-hack"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "bitflags",
  "errno",
@@ -1794,7 +1794,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "sietch"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "anyhow",
  "axum",
@@ -1820,7 +1820,7 @@ dependencies = [
 
 [[package]]
 name = "sietch_agents"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "futures",
  "my-workspace-hack",
@@ -1835,7 +1835,7 @@ dependencies = [
 
 [[package]]
 name = "sietch_auth"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "my-workspace-hack",
  "secrecy",
@@ -1844,7 +1844,7 @@ dependencies = [
 
 [[package]]
 name = "sietch_common"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "my-workspace-hack",
  "serde",
@@ -1855,7 +1855,7 @@ dependencies = [
 
 [[package]]
 name = "sietch_history"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "futures",
  "my-workspace-hack",
@@ -1869,7 +1869,7 @@ dependencies = [
 
 [[package]]
 name = "sietch_model"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "futures",
  "my-workspace-hack",
@@ -1884,7 +1884,7 @@ dependencies = [
 
 [[package]]
 name = "sietch_observability"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "futures",
  "my-workspace-hack",

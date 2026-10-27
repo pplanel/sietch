@@ -2,6 +2,13 @@
 
 All notable changes to this workspace will be documented in this file.
 
+## [0.2.3] - 2026-10-27
+
+### Bug Fixes
+
+- **(flake)** Pin the dependency build to a constant version ([`919748b`](https://github.com/org/repo/commit/919748b0754d1f260289fa5c67bef5e7640d06e0))
+- **(flake)** Give clippy its own nightly dependency cache ([`7740ad4`](https://github.com/org/repo/commit/7740ad459ff63191be261a5c0b7c8516707e9313))
+
 ## [0.2.2] - 2026-10-27
 
 ### Bug Fixes
