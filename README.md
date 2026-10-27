@@ -1,136 +1,53 @@
-# rust-boilerplate
+# sietch
 
-A starter Cargo workspace for new Rust services, built to work cleanly with Nix and `direnv`.
+The body: a runtime of its own where Liet, Duncan and Thufir live outside any harness.
 
-This repository is intentionally minimal: it gives you a workspace layout, shared dependency setup, linting, and a verified local workflow without locking you into a specific app domain.
+The three agents are unique, never duplicated, and not tied to any machine. One daemon at a time is
+the **principal** and runs the whole runtime: free agents, sessions, the agent loop, tools,
+guardrails, events and the approval queue. The other daemons are **proxies** that give access to
+their machine's local system and stand by to take over if the principal goes down.
 
-## What is included
+## Status
 
-- Cargo workspace with layered crates:
-  - `crates/common` — shared primitives and typed values
-  - `crates/domain` — business logic and repository traits
-  - `crates/server` — HTTP layer and binary entry point
-  - `crates/my-workspace-hack` — generated workspace-hack crate for `cargo-hakari`
-- Nix flake for reproducible Rust toolchains and dev tooling
-- `direnv` integration via `.envrc`
-- `just` workflows for local checks and hermetic verification
-- Standard workspace linting and formatting configuration
+Designed, not yet built. The design was settled on 2026-10-27; the workspace holds no code yet, only
+the generated `my-workspace-hack`. Implementation follows the tickets in `.scratch/sietch/issues/`.
 
-## Repository layout
+## Design
 
-```text
-.
-├── .envrc
-├── .github/
-├── Cargo.toml
-├── Cargo.lock
-├── Justfile
-├── flake.nix
-├── rustfmt.toml
-├── clippy.toml
-├── CHANGELOG.md
-├── CONVENTIONS.md
-├── crates/
-│   ├── common/
-│   ├── domain/
-│   ├── server/
-│   └── my-workspace-hack/
-├── .gitignore
-├── cliff.toml
-├── cog.toml
-├── cargo-generate.toml
-├── post-generate.rhai
-└── README.md
-```
+| Document | Contents |
+|---|---|
+| [`DESIGN.md`](DESIGN.md) | Architecture, modules and communication flows (with diagrams) |
+| [`GLOSSARY.md`](GLOSSARY.md) | The project's vocabulary |
+| [`docs/adr/`](docs/adr/) | Decisions that are hard to reverse |
+| [`.scratch/sietch/spec.md`](.scratch/sietch/spec.md) | v1 spec |
+| [`.scratch/sietch/issues/`](.scratch/sietch/issues/) | v1 tickets, numbered blockers-first |
 
-## Prerequisites
+In short:
+- **Identity** (self and diary) lives in its own storage, encrypted with the agent's key, which comes
+  from a `SecretStorage`. Every write is versioned and transactional (ADR 0002, 0005).
+- **Context**: the tool list sent to the model never changes. Capabilities come from a catalog
+  through two meta-tools, so the prompt cache survives (ADR 0003). The free agent starts a fresh
+  context for every query or event (ADR 0006).
+- **Guardrails** are single and managed by Pedro. Each daemon keeps a local replica, and every
+  project rule needs his approval (ADR 0004).
+- **Failover**: a lease plus a mandate number on every write, so an agent never writes from two
+  places (ADR 0008).
 
-For the default local workflow, you can either:
+## Development
 
-- use the repo's Nix environment via `direnv`, or
-- install the Rust toolchain locally and use Cargo directly.
-
-The repository expects the Nix flake to provide the pinned toolchain and helpers such as:
-
-- `cargo-nextest`
-- `cargo-hakari`
-- `cargo-release`
-- `cargo-edit`
-- `cargo-watch`
-- `git-cliff`
-- `cocogitto`
-- `just`
-
-## Quick start
+The toolchain comes from the Nix flake, loaded by `direnv`:
 
 ```bash
-# Load the flake-managed dev environment
-cd rust-nix-template
 direnv allow
-
-# Fast local quality gate
-just check
+just check        # fmt + clippy (nightly), nextest, hakari: the local gate
+just check-nix    # the same gate, hermetic, as CI runs it
+just --list       # everything else
 ```
 
-If you are starting from a clean checkout and want the full hermetic verification path:
-
-```bash
-just check-nix
-```
-
-## Useful commands
-
-This project uses `just` as the main entry point:
-
-```bash
-just --list
-just fmt
-just fmt-check
-just clippy
-just test
-just check
-just check-nix
-just build-nix
-just bootstrap
-just hakari-verify
-```
-
-## Project conventions
-
-The repo follows the rules in `CONVENTIONS.md`, which is the source of truth for:
-
-- workspace structure
-- dependency direction
-- naming and module layout
-- error handling
-- testing expectations
-- lint and formatting requirements
-- safety rules (`unsafe_code = "forbid"`)
-
-Important notes from the conventions:
-
-- Dependencies point downward only: `common -> domain -> server`
-- Add new crates only when there is a real boundary
-- Use `thiserror` in libraries; `anyhow` is okay in binaries/tests
-- Prefer typed domain models and validated constructors
-- Write tests alongside every behavior change
-- Do not edit `crates/my-workspace-hack` by hand
-
-## CI expectations
-
-The workspace is intended to satisfy the standard Rust checks:
-
-```bash
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace --all-features
-cargo hakari generate --diff && cargo hakari verify
-```
-
-## Why this template exists
-
-This project is designed as a lightweight starting point for new Rust services. It keeps the project structure simple, reduces accidental architecture drift, and makes the Nix + Cargo workflow easy to repeat across new services.
+`fmt` and `clippy` run on nightly; build and tests run on stable. How code is laid out, named,
+tested and committed is in [`CONVENTIONS.md`](CONVENTIONS.md). Commits follow Conventional Commits,
+enforced by cocogitto.
 
 ## License
 
-This project is licensed under the Apache 2.0 License.
+Closed.

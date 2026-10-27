@@ -1,114 +1,114 @@
-# Corpo
+# Sietch
 
-O runtime próprio em que Liet, Duncan e Thufir vivem, sem depender do Claude Code. Este glossário fixa a língua do desenho dos componentes do corpo e do seu workflow de runtime.
+The runtime of its own where Liet, Duncan and Thufir live, outside any harness. This glossary fixes the language of the design of sietch's components and runtime workflow.
 
-## Agentes
+## Agents
 
-**Agente**:
-Liet, Duncan ou Thufir. Cada um é único, nunca é duplicado e não fica preso a nenhuma máquina.
-_Evitar_: instância, persona, cópia
+**Agent**:
+Liet, Duncan or Thufir. Each one is unique, never duplicated, and not tied to any machine.
+_Avoid_: instance, persona, copy
 
-**Agente livre**:
-O agente fora de qualquer sessão, consultável a qualquer momento, com acesso ao histórico de todas as sessões.
-_Evitar_: residente, sessão sem objetivo
+**Free agent**:
+An agent outside any session, available for queries at any time, with access to the history of every session.
+_Avoid_: resident, session without an objective
 
-**Subagente**:
-Um trabalhador sem identidade que uma sessão cria para uma tarefa, com perfil e guardrails próprios.
-_Evitar_: agente filho
+**Subagent**:
+A worker without identity that a session creates for a task, with its own profile and guardrails.
+_Avoid_: child agent
 
-**Agente independente**:
-Um subagente sem sessão-pai; é o que avalia o harness sem identidade e sem diário.
+**Independent agent**:
+A subagent with no parent session; it evaluates the harness with no identity and no diary.
 
-## Identidade
+## Identity
 
-**Identidade**:
-O que faz um agente ser quem é: o self e o diário. Pertence ao agente e não a uma máquina.
-_Evitar_: perfil, persona, plugin identity
+**Identity**:
+What makes an agent who it is: its self and its diary. It belongs to the agent, not to a machine.
+_Avoid_: profile, persona, identity plugin
 
 **Self**:
-O que o agente sabe de si mesmo e de como trabalha com o Pedro; sua parte mais estável.
-_Evitar_: `self.md` (o arquivo de hoje)
+What the agent knows about itself and about how it works with Pedro; the most stable part of its identity.
+_Avoid_: `self.md` (today's file)
 
-**Núcleo**:
-A parte da identidade que está sempre presente no contexto do agente.
+**Core**:
+The part of the identity that is always present in the agent's context.
 
-**Diário**:
-O registro, por acréscimo, do que o agente viveu; é consultado sob demanda.
-_Evitar_: moments (o arquivo de hoje), memória (ambíguo com o histórico)
+**Diary**:
+The append-only record of what the agent lived through; consulted on demand.
+_Avoid_: moments (today's file), memory (ambiguous with history)
 
-**Próxima versão**:
-Uma mudança no self ou no diário já salva, mas ainda não aplicada. Nunca se perde, nem se a aplicação falhar.
+**Next version**:
+A change to the self or the diary that is saved but not yet applied. It is never lost, even if applying it fails.
 
-**Evolução do self**:
-O processo, separado das sessões, que decide se o self muda.
+**Self evolution**:
+The process, separate from sessions, that decides whether the self changes.
 
 **Dreaming**:
-Um modo de evolução do self, à noite, que faz a curadoria do diário. Fora de escopo por ora.
+A mode of self evolution that runs at night and curates the diary. Out of scope for now.
 
-## Trabalho
+## Work
 
-**Sessão**:
-Um trecho de trabalho de um agente voltado a um objetivo. Pode ser aberta pelo Pedro, pelo agente livre ou por um evento.
-_Evitar_: conversa (é o registro, não a unidade de trabalho)
+**Session**:
+A stretch of an agent's work aimed at an objective. Pedro, the free agent or an event can open one.
+_Avoid_: conversation (that is the record, not the unit of work)
 
-**Objetivo**:
-O que uma sessão existe para cumprir. O agente propõe que foi cumprido; quem abriu a sessão confirma.
+**Objective**:
+What a session exists to accomplish. The agent proposes that it is done; whoever opened the session confirms.
 
-**Perfil**:
-Uma definição de agente guardada no catálogo, que diz que capacidades e instruções valem. Com um agente, é o perfil da sessão; sem identidade, define um subagente.
+**Profile**:
+An agent definition kept in the catalog, stating which capabilities and instructions apply. With an agent it is the session's profile; without identity it defines a subagent.
 
-**Capacidade**:
-Uma ferramenta, skill ou subagente que um agente pode usar.
+**Capability**:
+A tool, skill or subagent an agent can use.
 
-**Catálogo**:
-O índice único das capacidades e dos perfis. O Pedro o gerencia; um agente só propõe.
+**Catalog**:
+The single index of capabilities and profiles. Pedro manages it; an agent can only propose.
 
-**Evento**:
-Algo que acorda o agente livre: tempo, mensagem de outro agente, fim de sessão ou algo externo. Os tipos crescem com o tempo.
+**Event**:
+Something that wakes the free agent: time, a message from another agent, the end of a session, or something external. The set of kinds grows over time.
 
-**Histórico**:
-O registro de todas as sessões de todos os agentes, separado da identidade e do estado do runtime.
-_Evitar_: memória, log
+**History**:
+The record of every session of every agent, kept apart from identity and from runtime state.
+_Avoid_: memory, log
 
-**Estado do runtime**:
-O que o principal precisa para continuar de onde parou: sessões em curso, aprovações pendentes, eventos agendados e o mandato.
+**Runtime state**:
+What the principal needs to continue where it left off: open sessions, pending approvals, scheduled events, and the mandate.
 
-**Mandato**:
-O número do período em que um daemon é principal. Uma escrita com mandato velho é recusada.
-_Evitar_: epoch, termo
+**Mandate**:
+The number of the period during which a daemon is principal. A write carrying an old mandate is refused.
+_Avoid_: epoch, term
 
-## Limites
+## Limits
 
 **Guardrails**:
-As definições duras do que um agente pode fazer. São únicos, como os agentes; o Pedro é o gestor e os muda a qualquer momento.
-_Evitar_: portão (é só um mecanismo que os impõe)
+The hard definitions of what an agent may do. They are single, like the agents; Pedro manages them and can change them at any time.
+_Avoid_: gate (it is only one mechanism that enforces them)
 
-**Regra de projeto**:
-Uma regra de guardrails que vale só para um projeto. Só existe se o Pedro aprovar.
+**Project rule**:
+A guardrails rule that applies to one project only. It exists only if Pedro approves it.
 
-**Aprovação**:
-Um pedido que espera a decisão do Pedro: uma ação, uma regra de projeto ou uma capacidade fora do perfil.
+**Approval**:
+A request waiting for Pedro's decision: an action, a project rule, or a capability outside the profile.
 
-## Lugares
+## Places
 
-**Corpo**:
-O runtime que hospeda os agentes.
-_Evitar_: harness (é o conceito geral), rig (é só a biblioteca), in_a_diet (nome provisório), casa (o nome afetivo)
+**Sietch**:
+The runtime that hosts the agents; the agents' body.
+_Avoid_: harness (the general concept), rig (just the library), in_a_diet (the earlier proof of concept), casa (Pedro's affectionate name for it)
 
 **Daemon**:
-Um processo do corpo com ciclo de vida próprio. Pode hospedar vários agentes ou um só. Todo daemon pode ser principal; só muda o papel.
+A sietch process with its own lifecycle. It can host several agents or just one. Any daemon can become principal; only its role changes.
 
-**Papel**:
-A função que um daemon cumpre num dado momento: principal ou proxy.
-_Evitar_: role, modo
+**Role**:
+The function a daemon serves at a given moment: principal or proxy.
+_Avoid_: mode
 
 **Principal**:
-O daemon que, num dado momento, roda o runtime dos agentes: agentes livres, sessões e todo o resto. Há só um por vez.
-_Evitar_: master, líder
+The daemon that, at a given moment, runs the agents' runtime: free agents, sessions and everything else. There is only one at a time.
+_Avoid_: master, leader
 
 **Proxy**:
-O papel de um daemon que não é o principal: dá acesso ao sistema local da sua máquina (comandos, arquivos, processos e terminais) e fica pronto para assumir como principal.
+The role of a daemon that is not the principal: it gives access to its machine's local system (commands, files, processes and terminals) and stands by to take over as principal.
 
-**Migração**:
-Quando um daemon cai, outro assume o runtime e todos os processos principais passam para ele. É resiliência e continuidade, não um jeito de mudar de máquina para trabalhar.
-_Evitar_: mudança, transferência
+**Failover**:
+When the principal goes down, another daemon takes over the runtime and every main process moves to it. It is resilience and continuity, not a way to switch machines to work.
+_Avoid_: migration, transfer

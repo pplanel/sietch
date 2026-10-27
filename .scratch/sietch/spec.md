@@ -1,34 +1,34 @@
 ---
-título: Corpo, o runtime de Liet, Duncan e Thufir (v1)
+title: Sietch, the runtime of Liet, Duncan and Thufir (v1)
 label: ready-for-agent
-criado: 2026-10-27
-fontes: DESENHO.md, GLOSSARY.md, docs/adr/0001–0008
+created: 2026-10-27
+sources: DESIGN.md, GLOSSARY.md, docs/adr/0001–0008
 ---
 
-# Corpo v1
+# Sietch v1
 
 ## Problem Statement
 
-Hoje Liet, Duncan e Thufir vivem dentro do Claude Code. A identidade entra por um plugin (`SessionStart`) e fica presa a cada Mac: `self.md` e `moments.md` locais, que nunca sincronizam. As ferramentas, a memória e o contexto são o que o harness decide. A PoC `in_a_diet` mostrou que outro runtime consegue carregar a identidade, mas é um REPL de um agente só: uma conversa única que cresce sem fim, o preamble congelado, um portão no stdin e nenhum jeito de ser acordado por algo que não seja o Pedro.
+Today Liet, Duncan and Thufir live inside Claude Code. Identity comes in through a plugin (`SessionStart`) and is tied to each Mac: local `self.md` and `moments.md` files that never sync. The tools, the memory and the context are whatever the harness decides. The `in_a_diet` PoC showed that another runtime can load the identity, but it is a single-agent REPL: one conversation that grows without end, a frozen preamble, a gate on stdin and no way to be woken by anything other than Pedro.
 
-Do ponto de vista do Pedro, faltam:
-- um lugar próprio, fora de qualquer harness, onde os três agentes existam uma vez só, sem cópia por máquina;
-- contexto limpo e barato, sem o viés de brevidade de uma conversa eterna;
-- guardrails que ele mesmo gere, mudando a qualquer momento, com tudo o que é sensível passando por ele;
-- agentes que trabalhem por objetivo, sejam consultáveis a qualquer hora e acordem com eventos;
-- continuidade quando uma máquina cai.
+From Pedro's point of view, what is missing is:
+- a place of its own, outside any harness, where the three agents exist only once, with no copy per machine;
+- clean, cheap context, without the brevity bias of an endless conversation;
+- guardrails that he manages himself, changing them at any time, with everything sensitive going through him;
+- agents that work by objective, can be queried at any time and wake up on events;
+- continuity when a machine goes down.
 
 ## Solution
 
-O corpo é um daemon próprio, sem dependência do Claude Code, construído sobre a biblioteca `rig`. A cada momento um único daemon é o **principal** e roda todo o runtime: agentes livres, sessões, loop, ferramentas, guardrails, eventos e fila de aprovações. Os outros daemons são **proxies**: dão acesso ao sistema local da sua máquina e ficam em espera quente. Se o principal cair, um proxy assume pelo lease, com mandato novo.
+Sietch is a daemon of its own, with no dependency on Claude Code, built on the `rig` library. At any moment a single daemon is the **principal** and runs the whole runtime: free agents, sessions, loop, tools, guardrails, events and the approval queue. The other daemons are **proxies**: they give access to their machine's local system and stay on hot standby. If the principal goes down, a proxy takes over through the lease, with a new mandate.
 
-Os agentes são únicos e não ficam presos a máquina. A identidade (self e diário) vive num storage próprio, encriptada pela chave do agente, que vem de um `SecretStorage`. O agente livre atende consultas e eventos, cada um com um contexto novo. Uma sessão existe para um objetivo, carrega um perfil (`agent.md` do catálogo) e termina quando o agente propõe e quem abriu confirma. As ferramentas chegam por uma lista fixa (tools base + meta-tools do catálogo), para não quebrar o cache. Os guardrails são únicos e geridos pelo Pedro, e tudo o que precisa dele vai para uma fila de aprovações que avisa por notificação.
+The agents are unique and not tied to any machine. The identity (self and diary) lives in a storage of its own, encrypted by the agent's key, which comes from a `SecretStorage`. The free agent handles queries and events, each with a fresh context. A session exists for an objective, carries a profile (an `agent.md` from the catalog) and ends when the agent proposes it and whoever opened it confirms. Tools arrive through a fixed list (base tools + catalog meta-tools), so as not to break the cache. The guardrails are single and managed by Pedro, and everything that needs him goes to an approval queue that alerts him by notification.
 
 ## User Stories
 
-### Daemon e papel
-1. As Pedro, I want to start a daemon on any Mac, so that the body runs without Claude Code.
-2. As Pedro, I want a daemon started with a single agent (`corpo --as liet`), so that I can run just one agent when that is all I need.
+### Daemon and role
+1. As Pedro, I want to start a daemon on any Mac, so that sietch runs without Claude Code.
+2. As Pedro, I want a daemon started with a single agent (`sietch --as liet`), so that I can run just one agent when that is all I need.
 3. As Pedro, I want a daemon able to host all three agents, so that one process serves Liet, Duncan and Thufir.
 4. As Pedro, I want every daemon able to become principal by changing role only, so that no machine is special.
 5. As Pedro, I want exactly one principal at a time, so that no agent ever runs in two places.
@@ -41,23 +41,23 @@ Os agentes são únicos e não ficam presos a máquina. A identidade (self e di�
 12. As Pedro, I want the interrupted turn to restart without redoing any interrupted tool, so that no side effect runs twice.
 13. As Pedro, I want to see each daemon's role and mandate, so that I know which one is principal.
 
-### API e autenticação
+### API and authentication
 14. As Pedro, I want an HTTP API for clients, so that I can talk to the agents from the CLI, nvim or other tools.
 15. As a daemon, I want gRPC between daemons, so that the principal reaches proxies and they can take over.
 16. As Pedro, I want streamed answers, so that I see the agent's reply as it is written.
 17. As Pedro, I want authentication behind a trait, so that I can pick mTLS, token or airshell later without changing the core.
 18. As Pedro, I want unauthenticated calls refused, so that nobody else drives my agents.
 
-### Agente livre
+### Free agent
 19. As Pedro, I want to query an agent directly, outside any session, so that I can talk to Liet at any time.
 20. As Pedro, I want each query to start from a fresh context, so that the free agent's context never grows without bound.
-21. As an agent, I want my core identity in every context, so that I am always who I am.
+21. As an agent, I want the core of my identity in every context, so that I am always who I am.
 22. As an agent, I want to search my diary and the history on demand, so that I remember without carrying everything.
 23. As a free agent, I want access to the history of all sessions of all agents, so that I can find what any of them did.
 24. As a free agent, I want to read only my own diary, so that each agent's identity stays its own.
 25. As a free agent, I want to open a session with an objective, so that I can turn a request or an event into focused work.
 
-### Sessão
+### Session
 26. As Pedro, I want to open a session with an agent, an objective, a profile and a project, so that the work is scoped from the start.
 27. As an event, I want to be able to open a session, so that external triggers become work.
 28. As an agent, I want to run several sessions at once, so that I can work on more than one objective.
@@ -68,14 +68,14 @@ Os agentes são únicos e não ficam presos a máquina. A identidade (self e di�
 33. As Pedro, I want open sessions stored in the runtime state, so that they survive a failover.
 34. As Pedro, I want to list open sessions and their objectives, so that I can see what each agent is doing.
 
-### Contexto
+### Context
 35. As Pedro, I want the tool list sent to the model to stay fixed, so that the prompt cache is not invalidated.
-36. As Pedro, I want the core identity in the stable prefix, so that it is cached across calls.
+36. As Pedro, I want the core of the identity in the stable prefix, so that it is cached across calls.
 37. As Pedro, I want diary and history to enter only as search results, so that context stays small and clear.
 38. As Pedro, I want the layer order beyond the fixed parts to stay configurable, so that I can set it after measuring.
 39. As Pedro, I want tool results the answer did not use pruned after each turn, so that the conversation stays lean.
 
-### Identidade
+### Identity
 40. As an agent, I want my identity loaded from an identity storage that is not tied to any Mac, so that I am the same on any machine.
 41. As Pedro, I want the identity encrypted by the agent's key, so that it is protected at rest.
 42. As Pedro, I want the key to come from a `SecretStorage` trait (1Password, KMS…), so that it is never tied to a Mac's hardware.
@@ -98,14 +98,14 @@ Os agentes são únicos e não ficam presos a máquina. A identidade (self e di�
 57. As Pedro, I want the principal to check guardrails before dispatching a tool to a proxy, so that the session owning the project is the one responsible.
 58. As an agent, I want a denied action to come back as a clear refusal, so that I can adjust.
 
-### Aprovações
+### Approvals
 59. As Pedro, I want actions that need me placed in an approval queue, so that I can answer from any client.
 60. As Pedro, I want to be notified through a `Notifier` trait (terminal, push…), so that I know when something waits for me.
 61. As an agent, I want my session to keep doing other work while an approval waits, so that one question does not freeze everything.
 62. As Pedro, I want project rules, out-of-profile capability requests and new catalog proposals in the same queue, so that there is one place to decide.
 63. As Pedro, I want the queue in the runtime state, so that pending approvals survive a failover.
 
-### Ferramentas, proxy e catálogo
+### Tools, proxy and catalog
 64. As an agent, I want base tools (read, write, edit, search, list, shell), so that I can work in projects.
 65. As an agent, I want `search_tools` and `call_tool` meta-tools, so that I can use any capability in the catalog without changing the tool list.
 66. As an agent, I want commands run on another machine through its proxy, so that I can work on projects anywhere.
@@ -117,24 +117,24 @@ Os agentes são únicos e não ficam presos a máquina. A identidade (self e di�
 72. As an agent, I want the profile to filter what the catalog shows me, so that I see only what fits the objective.
 73. As an agent, I want to request a capability outside my profile through guardrails, so that I am not stuck.
 
-### Subagentes
+### Subagents
 74. As a session, I want to spawn subagents without identity, defined by an `agent.md`, so that I can delegate tasks.
 75. As Pedro, I want each subagent to have its own profile and guardrails, so that delegation is bounded.
 76. As Pedro, I want to run an independent agent (a subagent with no parent), so that I can evaluate the harness without identity or diary.
 
-### Eventos
+### Events
 77. As Pedro, I want events behind an extensible `EventSource` trait, so that I can add event types over time.
 78. As an agent, I want to be woken by time and schedules, so that I can act when nobody asked.
 79. As an agent, I want to receive messages from the other agents, so that the three can talk to each other.
 80. As an agent, I want to be woken by external triggers (webhook, file change), so that the world can reach me.
 81. As Pedro, I want scheduled events stored in the runtime state, so that they survive a failover.
 
-### Histórico
+### History
 82. As Pedro, I want sessions and queries written through a `HistoryWriter` trait, so that I can target the ghola Postgres, Claude Code JSONL or the ghola2 API.
 83. As Pedro, I want the local write log as the daemon's default, so that nothing depends on an external service to be recorded.
 84. As an agent, I want history read through a `HistoryReader` trait and exposed as a search capability, so that I find past work without loading it.
 
-### Modelo e observabilidade
+### Model and observability
 85. As Pedro, I want the model behind a `ModelProvider` trait with only Anthropic in v1, so that the boundary exists without extra work.
 86. As Pedro, I want each call's tokens, cache reads and writes, summarized reasoning and cost recorded, so that I can measure.
 87. As Pedro, I want a cost ledger per session and per agent, so that I know where the money goes.
@@ -145,56 +145,55 @@ Os agentes são únicos e não ficam presos a máquina. A identidade (self e di�
 
 ## Implementation Decisions
 
-- **Repo novo**, com o `rig` como biblioteca. O `in_a_diet` serve só de referência; nada é portado (ADR 0007).
-- **Agentes únicos**, nunca duplicados e sem vínculo com máquina. Um principal por vez roda todo o runtime; os outros daemons são proxies do sistema local e ficam em espera quente (ADR 0001, 0008).
-- **Failover:** lease no storage de estado; toda escrita leva o mandato e o storage recusa mandato velho. Quem assume é o primeiro proxy saudável de uma lista fixa de prioridade. Ficam recuperados os agentes livres, as sessões, a fila e os eventos. O turno interrompido recomeça sem refazer tools interrompidas (ADR 0008).
-- **Três camadas de storage**, cada uma atrás de um trait:
-  - identidade, encriptada pela chave do agente;
-  - histórico, por `HistoryWriter` e `HistoryReader` (o log local é o padrão);
-  - estado do runtime: sessões, fila, eventos agendados, lease e mandato.
-- **Traits como fronteiras:** `Auth`, `SecretStorage`, `IdentityStore`, `HistoryWriter`, `HistoryReader`, o storage de estado, `Notifier`, `EventSource`, `ModelProvider` e `Hook`. Na v1 cada uma tem pelo menos um adaptador real (o modelo, só Anthropic) e um em memória.
-- **Módulos do daemon:** API (HTTP para clientes, gRPC entre daemons), Autenticação, Papel, Agentes, Contexto, Identidade, Guardrails, Aprovações, Ferramentas e MCP, Capacidades por objetivo, Eventos, Middleware, Observabilidade, Modelo, Histórico e Subagentes.
-- **Contexto:** a lista de tools enviada ao modelo é fixa, com as tools base mais `search_tools` e `call_tool` (ADR 0003). O núcleo da identidade fica no prefixo. Diário e histórico só entram como resultado de busca. O agente livre monta um contexto novo por consulta ou evento (ADR 0006). As demais camadas ficam configuráveis até serem medidas.
-- **Identidade:** escritor único e serializado por agente. Cada escrita vai a um buffer, é salva como próxima versão e depois aplicada por transação; se falhar, há rollback, a próxima versão fica mantida e o caso vira erro operacional. O histórico evolutivo nunca é apagado. O diário só grava com evidência (ADR 0002, 0005).
-- **Guardrails:** um serviço único com réplica em cada daemon. Uma edição local é mergeada à réplica e vale só para o projeto. Toda regra de projeto passa por aprovação do Pedro. A checagem fica no principal, antes de despachar, contra a base mais as regras do projeto da sessão (ADR 0004).
-- **Catálogo:** um serviço único e à parte, com capacidades (tools, skills, subagentes) e perfis. Perfil e subagente são o mesmo artefato, um `agent.md`. O Pedro gerencia; os agentes propõem pela fila.
-- **Sessão:** quem abre envia o agente, o objetivo, o perfil e o projeto. Há várias sessões concorrentes por agente. O agente propõe o fim e quem abriu confirma; numa sessão aberta por evento, quem confirma é o agente livre. O fim dispara um evento.
-- **Aprovações:** a fila vive no storage de estado. A ação fica esperando, mas a sessão pode seguir com outras coisas.
-- **Eventos na v1:** tempo, mensagem entre agentes, fim de sessão e externo (webhook, arquivo).
-- **Observabilidade:** tokens, cache, raciocínio resumido e um ledger de custo, inspirado no Harness².
+- **New repo**, with `rig` as a library. `in_a_diet` serves only as a reference; nothing is ported (ADR 0007).
+- **Unique agents**, never duplicated and not tied to any machine. One principal at a time runs the whole runtime; the other daemons are proxies of the local system and stay on hot standby (ADR 0001, 0008).
+- **Failover:** a lease in the runtime-state storage; every write carries the mandate and the storage refuses an old mandate. The one that takes over is the first healthy proxy in a fixed priority list. The free agents, the sessions, the queue and the events are recovered. The interrupted turn restarts without redoing interrupted tools (ADR 0008).
+- **Three storage layers**, each behind a trait:
+  - identity, encrypted by the agent's key;
+  - history, through `HistoryWriter` and `HistoryReader` (the local log is the default);
+  - runtime state: sessions, queue, scheduled events, lease and mandate.
+- **Traits as boundaries:** `Auth`, `SecretStorage`, `IdentityStore`, `HistoryWriter`, `HistoryReader`, the runtime-state storage, `Notifier`, `EventSource`, `ModelProvider` and `Hook`. In v1 each one has at least one real adapter (for the model, Anthropic only) and one in-memory adapter.
+- **Daemon modules:** API (HTTP for clients, gRPC between daemons), Authentication, Role, Agents, Context, Identity, Guardrails, Approvals, Tools and MCP, Capabilities by objective, Events, Middleware, Observability, Model, History and Subagents.
+- **Context:** the tool list sent to the model is fixed, with the base tools plus `search_tools` and `call_tool` (ADR 0003). The identity's core sits in the prefix. Diary and history enter only as search results. The free agent builds a fresh context per query or event (ADR 0006). The other layers stay configurable until they are measured.
+- **Identity:** a single, serialized writer per agent. Each write goes to a buffer, is saved as a next version and then applied by transaction; if it fails, there is a rollback, the next version is kept and the case becomes an operational error. The evolutionary history is never deleted. The diary records only with evidence (ADR 0002, 0005).
+- **Guardrails:** a single service with a replica in each daemon. A local edit is merged into the replica and applies only to the project. Every project rule goes through Pedro's approval. The check happens in the principal, before dispatching, against the base plus the session's project rules (ADR 0004).
+- **Catalog:** a single, separate service, with capabilities (tools, skills, subagents) and profiles. Profile and subagent are the same artifact, an `agent.md`. Pedro manages it; the agents propose through the queue.
+- **Session:** whoever opens it sends the agent, the objective, the profile and the project. There are several concurrent sessions per agent. The agent proposes the end and whoever opened it confirms; in a session opened by an event, the free agent is the one who confirms. The end triggers an event.
+- **Approvals:** the queue lives in the runtime-state storage. The action waits, but the session can carry on with other things.
+- **Events in v1:** time, message between agents, end of session and external (webhook, file).
+- **Observability:** tokens, cache, summarized reasoning and a cost ledger, inspired by Harness².
 
 ## Testing Decisions
 
-- **Um bom teste** testa o comportamento externo de um módulo pela interface dele, nunca os seus detalhes internos. Um teste não pode quebrar quando a implementação muda e o comportamento não.
-- **Um seam por módulo**, como o Pedro escolheu. Cada módulo é testado pela sua interface pública, com os traits de que ele depende trocados por adaptadores em memória. O modelo é um fake roteirizado. O que cada módulo cobre:
-  - Papel: lease, mandato, expiração, prioridade, ex-principal voltando como proxy.
-  - Identidade: próxima versão, transação, rollback, escritor único com sessões concorrentes, gate de evidência, recusa sem chave.
-  - Guardrails: base + regras de projeto, réplica offline, edição local que vale só para o projeto, mudança sem reiniciar.
-  - Aprovações: enfileirar, responder por qualquer cliente, sobreviver ao failover.
-  - Contexto: lista de tools fixa entre perfis, núcleo no prefixo, contexto novo por consulta.
-  - Agentes e sessões: abrir, concorrência, propor e confirmar o fim, evento de fim.
-  - Ferramentas e MCP: meta-tools, despacho ao proxy, checagem antes do despacho.
-  - Capacidades: filtro pelo perfil, pedido fora do perfil.
-  - Eventos: cada tipo acorda o agente livre certo.
-  - Histórico: escrita no log local, leitura por busca.
-  - Observabilidade: o ledger soma o que o fake do modelo reporta.
-- **Failover**: no módulo Papel, mais um teste com dois daemons no mesmo processo, dividindo um storage de estado em memória.
-- **Prior art:** os testes do `in_a_diet` (50, só como referência de estilo) e os do crate `rig`. Clippy pedantic e `unsafe_code` proibido, como no `in_a_diet`.
+- **A good test** tests a module's external behavior through its interface, never its internal details. A test must not break when the implementation changes and the behavior does not.
+- **One seam per module**, as Pedro chose. Each module is tested through its public interface, with the traits it depends on swapped for in-memory adapters. The model is a scripted fake. What each module covers:
+  - Role: lease, mandate, expiry, priority, former principal coming back as a proxy.
+  - Identity: next version, transaction, rollback, single writer with concurrent sessions, evidence gate, refusal without a key.
+  - Guardrails: base + project rules, offline replica, local edit that applies only to the project, change without restart.
+  - Approvals: enqueue, answer from any client, survive failover.
+  - Context: tool list fixed across profiles, core in the prefix, fresh context per query.
+  - Agents and sessions: open, concurrency, propose and confirm the end, end event.
+  - Tools and MCP: meta-tools, dispatch to the proxy, check before dispatch.
+  - Capabilities: filter by profile, request outside the profile.
+  - Events: each kind wakes the right free agent.
+  - History: write to the local log, read through search.
+  - Observability: the ledger sums what the model fake reports.
+- **Failover**: in the Role module, one more test with two daemons in the same process, sharing an in-memory runtime-state storage.
+- **Prior art:** the `in_a_diet` tests (50, only as a style reference) and those of the `rig` crate. Clippy pedantic and `unsafe_code` forbidden, as in `in_a_diet`.
 
 ## Out of Scope
 
-- Evolução do self e o modo dreaming (só fica registrado que é um processo separado).
-- Limite de contexto de uma sessão longa: em aberto.
-- Ordem final das camadas do contexto: decide-se depois de medir.
-- Adaptadores concretos além do mínimo da v1: autenticação, notificação, destinos de histórico além do log local, provedores de `SecretStorage`, provedores de modelo além da Anthropic.
-- Implementar o Harness², ou os laços do ACE e do MCE.
-- O `J`, a bateria de avaliação.
-- O novo nome do projeto.
-- Qualquer coisa do Cognia.
+- Self evolution and the dreaming mode (it is only recorded that it is a separate process).
+- Context limit of a long session: open.
+- Final order of the context layers: to be decided after measuring.
+- Concrete adapters beyond the v1 minimum: authentication, notification, history destinations beyond the local log, `SecretStorage` providers, model providers beyond Anthropic.
+- Implementing Harness², or the ACE and MCE loops.
+- `J`, the evaluation suite.
+- Anything from Cognia.
 
 ## Further Notes
 
-- Desenho completo, com diagramas: `DESENHO.md`. Vocabulário: `GLOSSARY.md`. Decisões: `docs/adr/0001–0008`.
-- O viés de brevidade é a razão por trás do contexto novo por consulta e da poda; não compactar por resumo é o espírito, mas a política de sessão longa está em aberto.
-- A ordem do prefixo de cache da Anthropic (tools → system → mensagens) é o que motiva a lista de tools fixa. Antes de fixar as camadas, conferir na documentação (skill `claude-api`).
-- A primeira fatia sai do `/to-tickets`, pelo grafo de dependências.
+- Full design, with diagrams: `DESIGN.md`. Vocabulary: `GLOSSARY.md`. Decisions: `docs/adr/0001–0008`.
+- The brevity bias is the reason behind the fresh context per query and the pruning; not compacting by summary is the spirit, but the long-session policy is open.
+- Anthropic's cache prefix order (tools → system → messages) is what motivates the fixed tool list. Before fixing the layers, check the documentation (skill `claude-api`).
+- The first slice comes out of `/to-tickets`, through the dependency graph.
