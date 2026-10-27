@@ -1,0 +1,235 @@
+# Sietch design: architecture and flows
+
+State as of 2026-10-27, from the grill. Vocabulary in [GLOSSARY.md](GLOSSARY.md); decisions that are hard to reverse in [docs/adr/](docs/adr/).
+
+Convention: **[D]** = decided by Pedro in the grill. **[P]** = Liet's proposal, **to be confirmed**. The first development slice is decided only after this design is approved.
+
+## 1. Overview
+
+```mermaid
+flowchart LR
+  subgraph Clients
+    CLI[sietch CLI]
+    NV[nvim / others]
+  end
+
+  subgraph PR["Principal daemon (any machine)"]
+    API[API: HTTP clients / gRPC daemons]
+    AUTH[Authentication: trait]
+    AG[Agents: free + sessions]
+    CTX[Context]
+    ID[Identity]
+    GR[Guardrails: module + replica]
+    APR[Approvals: queue]
+    FER[Tools and MCP: base + meta-tools]
+    CAP[Capabilities per objective]
+    EV[Events: trait]
+    MW[Middleware: hooks]
+    OBS[Observability: ledger]
+    MOD[Model: trait]
+    HIS[History: read and write]
+    ROLE[Role: lease + mandate]
+  end
+
+  subgraph PX["Proxy daemons (each machine)"]
+    LOC[Local system: commands, files, processes, terminals]
+    STBY[Hot standby]
+  end
+
+  GS[(Single guardrails service)]
+  CAT[(Catalog service: capabilities and agent.md profiles)]
+  IS[(Identity storage, encrypted)]
+  RS[(Runtime-state storage)]
+  HS[(History storage: local log, ghola, ghola2…)]
+  SS[(SecretStorage)]
+  LLM[(Anthropic)]
+  NOT[(Notification: trait)]
+
+  CLI & NV -->|HTTP| API
+  API --> AUTH --> AG
+  AG --> CTX --> MOD --> LLM
+  CTX --> ID & CAP
+  ID --> IS
+  ID --> SS
+  AG --> FER --> GR
+  GR <-->|syncs| GS
+  GR --> APR --> NOT
+  FER & CAP --> CAT
+  FER -->|gRPC| LOC
+  EV --> AG
+  HIS <--> HS
+  ROLE <--> RS
+  AG -->|state| RS
+  STBY -->|reads continuously| RS
+  MW -.-> AG & FER
+  OBS -.-> MOD & FER
+```
+
+## 2. Processes and places
+
+| Piece | What it is | Source |
+|---|---|---|
+| Daemon | Long-lived process, queryable at any time. Any daemon can be principal; only the role changes. | [D] 10, 56 |
+| Principal | One at a time. Runs everything: free agents, sessions, loop, tools, guardrails, events, queue. | [D] 54 |
+| Proxy | Gives access to its machine's local system (commands, files, processes and terminals) and stays in hot standby. | [D] 50, 54, 58, 59 |
+| Agent | Unique, never duplicated, not tied to a machine. | [D] 28, 51; ADR 0001 |
+| Guardrails service | Single; each daemon keeps a replica. | [D] 15, 36; ADR 0004 |
+| Catalog service | Single and separate. Holds capabilities and profiles (`agent.md`). Pedro manages it; an agent proposes through approval. | [D] 61, 63, 64 |
+| Identity storage | Encrypted with the agent's key. | [D] 13, 16; ADR 0002 |
+| History storage | Read and write through traits with adapters; the default is the local log. | [D] 25, 53 |
+| Runtime-state storage | Open sessions, approval queue, scheduled events, lease and mandate. | [D] 59, 62 |
+| Self evolution | Process separate from sessions (dreaming is out of scope). | [D] 34, 39 |
+
+## 3. Daemon modules
+
+| Module | Responsibility | Boundary (trait) | Source |
+|---|---|---|---|
+| API | HTTP for clients; gRPC between daemons. | — | [D] 21, 24 |
+| Authentication | Who may call the API. | `Auth` | [D] 29 |
+| Role | Lease in the runtime-state storage; mandate (fencing) on every write; promotion from proxy to principal. | — | [D] 55, 56, 60 |
+| Agents | Free agents and sessions; who opens and who closes. | — | [D] 14, 26, 30, 32 |
+| Context | Assembles each call: stable prefix, core, diary on demand. | — | [D] 18, 40 |
+| Identity | Core; diary search; single, serialized, versioned and transactional writer; evidence gate. | `IdentityStore`, `SecretStorage` | [D] 13, 17, 34, 48; ADR 0005 |
+| Guardrails | Decides each action against the single base + the session's project rules; maintains the replica. | guardrails service client | [D] 33, 36, 37, 51 |
+| Approvals | Queue in the runtime-state storage; the action waits, the session can continue. | `Notifier` | [D] 41 |
+| Tools and MCP | Base tools + meta-tools `search_tools` / `call_tool`; execution on the principal or on the target machine's proxy. | MCP client, gRPC to the proxy | [D] 38, 54; ADR 0003 |
+| Capabilities per objective | Profile (`agent.md` from the catalog) declared on opening; an extra request goes to the guardrails. | catalog client | [D] 31, 45, 64 |
+| Events | Sources that wake the free agent. | `EventSource` | [D] 22 |
+| Middleware | Hooks before and after a turn and a tool. | `Hook` | [D] 48 |
+| Observability | Tokens, cache, summarized reasoning, cost ledger. | — | [D] 20, 48 |
+| Model | Only Anthropic in v1. | `ModelProvider` | [D] 42 |
+| History | Write and read; reading becomes a search capability, and the context receives only what was found. | `HistoryWriter`, `HistoryReader` | [D] 25, 53 |
+| Subagents | Workers without identity, defined by an `agent.md` from the catalog (the same artifact as the profile); the independent agent is one without a parent. | — | [D] 43, 65 |
+
+## 4. Context layers
+
+Fixed [D] 38: the tool list (base + meta-tools) comes first and never changes by profile. The identity's core sits in the prefix [D] 18. Diary and history enter only as search results [D] 18, 53.
+
+**The order of the rest is left until after measuring** with Observability [D] 52. The candidate to measure: fixed tools → core → combinations/guardrails as text → profile and objective → conversation → situation.
+
+## 5. Flows
+
+### 5.1 Query to the free agent
+
+```mermaid
+sequenceDiagram
+  participant P as Pedro (client)
+  participant API as Principal: API
+  participant AG as Free agent
+  participant CTX as Context
+  participant M as Model
+  participant F as Tools
+  participant G as Guardrails
+  participant H as History
+  P->>API: HTTP query (agent=liet)
+  API->>API: Auth
+  API->>AG: query
+  AG->>CTX: new context
+  CTX-->>AG: fixed tools + core + query
+  loop turns
+    AG->>M: call
+    M-->>AG: response or tool call
+    AG->>F: tool call
+    F->>G: may I?
+    G-->>F: yes / no / ask
+    F-->>AG: result
+  end
+  AG->>H: records
+  AG-->>P: response (stream)
+```
+
+### 5.2 Session with an objective
+
+1. Whoever opens it (Pedro, free agent or event) sends the agent, the objective, the profile (`agent.md` from the catalog) and the project. [D] 26, 31, 64
+2. The session runs on the principal and is recorded in the runtime-state storage. [D] 54, 59
+3. Turns as in 5.1. A capability outside the profile becomes a request to the guardrails and, if needed, an approval. [D] 31
+4. The agent proposes "objective accomplished"; whoever opened it confirms. In a session opened by an event, the free agent confirms, and it can escalate to Pedro. [D] 26, 30
+5. The end triggers the "end of session" event. [D] 22
+6. The context limit of a long session is **open**. [D] 44
+
+### 5.3 Event
+
+`EventSource` → Events (on the principal) → the target agent's free agent → new context → replies, writes to the diary or opens a session. Scheduled events live in the runtime-state storage. [D] 22, 40, 59
+
+### 5.4 Action with approval
+
+```mermaid
+sequenceDiagram
+  participant F as Tools
+  participant G as Guardrails
+  participant Q as Queue (runtime-state storage)
+  participant N as Notification
+  participant P as Pedro
+  F->>G: action
+  G-->>F: ask
+  F->>Q: enqueues (the action waits)
+  Q->>N: notifies
+  N->>P: push / terminal / …
+  P->>Q: yes / no (from any client)
+  Q-->>F: decision
+```
+
+The same queue receives project rules, requests for capabilities outside the profile, and proposals of new capabilities for the catalog. [D] 37, 41, 63
+
+### 5.5 Identity write
+
+```mermaid
+sequenceDiagram
+  participant A as Agent (async tool)
+  participant I as Identity
+  participant B as Buffer
+  participant S as Identity storage
+  A->>I: write (outside the context)
+  I->>I: evidence gate (diary)
+  I->>B: saves as next version
+  I->>S: applies by transaction (with mandate)
+  alt failed
+    S-->>I: error
+    I->>I: rollback; next version kept; operational error
+  end
+```
+
+A single writer per agent, which serializes concurrent sessions. The storage refuses a write with an old mandate. [D] 32, 34, 60
+
+### 5.6 Tool on another machine
+
+`cargo test` in a project on caladan: the session runs on the principal, and the guardrails are checked there, against the base + the session's project rules → gRPC → caladan's proxy → executes → result. [D] 51, 54
+
+### 5.7 Failover
+
+```mermaid
+sequenceDiagram
+  participant P1 as Principal (mandate n)
+  participant RS as Runtime-state storage
+  participant X as Proxy (hot standby)
+  loop healthy
+    P1->>RS: renews lease, writes state (mandate n)
+    X->>RS: reads state
+  end
+  Note over P1: goes down or hangs
+  X->>RS: lease expired → takes lease (mandate n+1)
+  X->>X: role = principal; loads free agents, sessions, queue, events
+  X->>X: turn that was in progress restarts from the history
+  P1-->>RS: late write (mandate n) → refused
+  Note over P1: when it comes back, it becomes a proxy
+```
+
+The turn restarts without redoing any interrupted tool; the agent decides with what is in the history [D] 66. The proxy that takes over is the first healthy one in a priority list configured by Pedro [D] 67. [D] 55, 57, 59, 60
+
+### 5.8 Guardrails changing
+
+Pedro edits the base → single service → replicas sync. A local edit is merged into the replica and applies only to the project it refers to, always with Pedro's approval. [D] 19, 36, 37
+
+## 6. Open
+
+| Item | Source |
+|---|---|
+| Context limit of a long session | [D] 44 |
+| Order of the context layers (after measuring) | [D] 52 |
+| Concrete adapters: authentication, notification, storages, `SecretStorage` | traits decided |
+| Self evolution and dreaming | out of scope |
+| First development slice | after this design is approved |
+
+## 7. Inspiration from Harness²
+
+Inspiration only [D] 48: the **middleware**, the **cost ledger** and the **evidence gate**.
