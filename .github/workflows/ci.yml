@@ -77,6 +77,12 @@ jobs:
       - name: Build coverage report (lcov)
         run: nix build .#coverage -L
 
+      # The Codecov CLI integrity check (PGP) needs gpg, which isn't on the
+      # self-hosted runner's PATH. Provide it from nixpkgs (CI-ephemeral, served
+      # from the binary cache) rather than skipping validation.
+      - name: Provide gpg for the Codecov CLI check
+        run: echo "$(nix build nixpkgs#gnupg --no-link --print-out-paths | head -n1)/bin" >> "$GITHUB_PATH"
+
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
