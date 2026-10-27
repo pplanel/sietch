@@ -101,7 +101,7 @@
         sietch = craneLib.buildPackage (individualCrateArgs
           // {
             pname = "sietch";
-            cargoExtraArgs = "-p server";
+            cargoExtraArgs = "-p sietch";
             src = fileSetForCrate [
               (craneLib.fileset.commonCargoSources ./crates/sietch)
             ];
