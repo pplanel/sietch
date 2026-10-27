@@ -160,6 +160,22 @@ async fn auth_is_checked_before_the_body() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
+async fn a_credential_that_is_not_a_bearer_token_is_refused() -> anyhow::Result<()> {
+    let world = world(InMemoryAuth::accepting_all(), liet()?)?;
+    let request = Request::post("/query")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, "Basic cGVkcm86dG9r")
+        .body(Body::from(ASK_HI))?;
+
+    let response = world.router.clone().oneshot(request).await?;
+
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(response.headers()[header::WWW_AUTHENTICATE], "Bearer");
+    assert_eq!(world.model.requests(), vec![]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_blank_or_malformed_query_is_a_bad_request() -> anyhow::Result<()> {
     for bad in [r#"{"query": "  "}"#, r#"{"question": "Hi"}"#] {
         let world = world(InMemoryAuth::accepting_all(), liet()?)?;

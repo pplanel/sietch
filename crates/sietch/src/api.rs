@@ -9,8 +9,8 @@ use std::{convert::Infallible, sync::Arc};
 
 use axum::{
     Json, Router,
-    extract::{State, rejection::JsonRejection},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    extract::{FromRequestParts, State, rejection::JsonRejection},
+    http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts},
     response::{
         IntoResponse, Response,
         sse::{Event, KeepAlive, Sse},
@@ -21,7 +21,7 @@ use futures::StreamExt;
 use serde::Deserialize;
 use serde_json::json;
 use sietch_agents::{AgentError, AnswerEvent, FreeAgent, Query};
-use sietch_auth::{Auth, Credential};
+use sietch_auth::{Auth, AuthError, Credential};
 use sietch_common::error_chain;
 
 #[derive(Debug, Clone)]
@@ -43,16 +43,65 @@ struct QueryBody {
     query: String,
 }
 
+/// Proof that the caller presented a credential the API's [`Auth`] accepted. Only the extractor
+/// builds one, so a handler that takes it cannot run for an unauthenticated caller. Being a
+/// [`FromRequestParts`] extractor, it runs before any body extractor.
+#[derive(Debug)]
+struct Authenticated(());
+
+impl FromRequestParts<AppState> for Authenticated {
+    type Rejection = Unauthenticated;
+
+    fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> impl Future<Output = Result<Self, Self::Rejection>> + Send {
+        // `Auth` is synchronous, so the decision is made now and the future is already ready.
+        std::future::ready(Self::check(&parts.headers, state.auth.as_ref()))
+    }
+}
+
+impl Authenticated {
+    fn check(headers: &HeaderMap, auth: &dyn Auth) -> Result<Self, Unauthenticated> {
+        let credential = bearer(headers).ok_or(Unauthenticated::MissingCredential)?;
+        auth.authenticate(&credential)
+            .map_err(Unauthenticated::Refused)?;
+        Ok(Self(()))
+    }
+}
+
+/// Why a caller was not authenticated. Every variant answers the same 401, so the response does
+/// not tell a caller which part was wrong.
+#[derive(Debug, thiserror::Error)]
+enum Unauthenticated {
+    /// No `Authorization: Bearer <token>` header.
+    #[error("no bearer token")]
+    MissingCredential,
+    /// The token was refused.
+    #[error("the credential was refused")]
+    Refused(#[source] AuthError),
+}
+
+impl IntoResponse for Unauthenticated {
+    fn into_response(self) -> Response {
+        tracing::debug!(reason = %error_chain(&self), "refusing an unauthenticated call");
+        let mut response = (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "unauthenticated"})),
+        )
+            .into_response();
+        response
+            .headers_mut()
+            .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        response
+    }
+}
+
 async fn query(
+    _: Authenticated,
     State(state): State<AppState>,
-    headers: HeaderMap,
     body: Result<Json<QueryBody>, JsonRejection>,
 ) -> Response {
-    let authenticated =
-        bearer(&headers).is_some_and(|credential| state.auth.authenticate(&credential).is_ok());
-    if !authenticated {
-        return unauthorized();
-    }
     let query = match body {
         Ok(Json(body)) => match Query::parse(body.query) {
             Ok(query) => query,
@@ -76,18 +125,6 @@ fn bearer(headers: &HeaderMap) -> Option<Credential> {
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     let token = value.strip_prefix("Bearer ")?;
     Some(Credential::bearer(token))
-}
-
-fn unauthorized() -> Response {
-    let mut response = (
-        StatusCode::UNAUTHORIZED,
-        Json(json!({"error": "unauthenticated"})),
-    )
-        .into_response();
-    response
-        .headers_mut()
-        .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
-    response
 }
 
 fn failure(status: StatusCode, error: &dyn std::error::Error) -> Response {
