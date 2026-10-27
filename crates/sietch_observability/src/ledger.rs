@@ -113,7 +113,7 @@ impl Ledger for InMemoryLedger {
 
 #[cfg(test)]
 mod tests {
-    use sietch_common::{QueryId, Timestamp};
+    use sietch_common::{AgentId, QueryId, Timestamp};
     use sietch_model::{ModelId, Usage};
 
     use super::*;
@@ -122,6 +122,7 @@ mod tests {
     fn record(reasoning: &str) -> CallRecord {
         CallRecord {
             query: QueryId::random(),
+            agent: AgentId::Thufir,
             at: Timestamp::from_unix_millis(7),
             model: ModelId::parse("m").unwrap(),
             usage: Usage {

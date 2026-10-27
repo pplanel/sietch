@@ -1,4 +1,4 @@
-use std::{string::FromUtf8Error, sync::Arc};
+use std::{fmt, string::FromUtf8Error, sync::Arc};
 
 use sietch_common::AgentId;
 use sietch_secrets::{AgentKey, OpenError, SealError, SecretError, SecretStorage};
@@ -15,8 +15,15 @@ pub struct Identity {
 
 /// The part of an agent's identity that is always in its context. In v1 it is the agent's self,
 /// brought in from `self.md`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Core(String);
+
+impl fmt::Debug for Core {
+    /// The identity is private, so only its size is shown.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Core({} bytes)", self.0.len())
+    }
+}
 
 impl Core {
     /// The core as text.
@@ -27,12 +34,22 @@ impl Core {
 }
 
 /// What a one-time import brings into an agent's identity storage.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Import {
     /// The agent's self: today's `self.md`.
     pub core: String,
     /// The agent's diary: today's `moments.md`.
     pub diary: String,
+}
+
+impl fmt::Debug for Import {
+    /// The identity is private, so only the sizes are shown.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Import")
+            .field("core_bytes", &self.core.len())
+            .field("diary_bytes", &self.diary.len())
+            .finish()
+    }
 }
 
 /// Why an agent's identity could not be used.
@@ -82,15 +99,6 @@ impl Identity {
     #[must_use]
     pub fn new(store: Arc<dyn IdentityStore>, secrets: Arc<dyn SecretStorage>) -> Self {
         Self { store, secrets }
-    }
-
-    /// Check that `agent`'s key is available, without opening anything.
-    ///
-    /// # Errors
-    ///
-    /// [`IdentityError::Key`] when it is not.
-    pub async fn require_key(&self, agent: AgentId) -> Result<(), IdentityError> {
-        self.key(agent).await.map(|_key| ())
     }
 
     /// The core of `agent`.
@@ -181,6 +189,16 @@ mod tests {
             .any(|blob| blob.windows(needle.len()).any(|w| w == needle.as_bytes()))
     }
 
+    #[test]
+    fn the_private_text_never_shows_in_debug() {
+        let shown = format!(
+            "{:?} {:?}",
+            Core("a very private self".into()),
+            import("a very private self", "a very private moment")
+        );
+        assert!(!shown.contains("private"), "{shown}");
+    }
+
     #[tokio::test]
     async fn an_imported_core_reads_back() {
         let secrets = InMemorySecrets::default().with(AgentId::Liet, &AgentKey::generate());
@@ -265,13 +283,6 @@ mod tests {
         let secrets = InMemorySecrets::default().with(AgentId::Liet, &AgentKey::generate());
         let world = fixture(secrets);
 
-        assert!(matches!(
-            world.identity.require_key(AgentId::Duncan).await,
-            Err(IdentityError::Key {
-                agent: AgentId::Duncan,
-                ..
-            })
-        ));
         assert!(matches!(
             world.identity.core(AgentId::Duncan).await,
             Err(IdentityError::Key {

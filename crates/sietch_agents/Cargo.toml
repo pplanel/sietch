@@ -10,6 +10,7 @@ publish = false
 [dependencies]
 futures = { workspace = true }
 sietch_common = { workspace = true }
+sietch_context = { workspace = true }
 sietch_history = { workspace = true }
 sietch_model = { workspace = true }
 sietch_observability = { workspace = true }
@@ -18,6 +19,8 @@ tracing = { workspace = true }
 my-workspace-hack.workspace = true
 
 [dev-dependencies]
+sietch_identity = { workspace = true }
+sietch_secrets = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]

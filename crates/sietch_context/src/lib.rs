@@ -112,7 +112,7 @@ mod tests {
 
         assert_eq!(second.prompt(), "second question");
         assert_eq!(second.system(), first.system());
-        assert!(!format!("{second:?}").contains("first question"));
+        assert!(!second.system().unwrap().contains("first question"));
     }
 
     #[tokio::test]
@@ -122,9 +122,11 @@ mod tests {
         let duncan = context.assemble(AgentId::Duncan, "Hi").await.unwrap();
 
         assert_eq!(duncan.system(), Some("I am Duncan."));
-        let shown = format!("{duncan:?}");
-        assert!(!shown.contains("Liet"));
-        assert!(!shown.contains("private moment"));
+        assert_eq!(duncan.prompt(), "Hi");
+        for private in ["Liet", "private moment"] {
+            assert!(!duncan.system().unwrap().contains(private));
+            assert!(!duncan.prompt().contains(private));
+        }
     }
 
     #[tokio::test]

@@ -30,23 +30,39 @@ pub trait SecretStorage: Send + Sync + fmt::Debug {
 pub enum SecretError {
     /// No key exists for the agent.
     #[error("there is no key for {agent}")]
-    Missing { agent: AgentId },
-    /// The key exists but could not be read.
-    #[error("could not read the key of {agent}")]
-    Unreadable {
+    Missing {
+        /// The agent.
         agent: AgentId,
+    },
+    /// The key could not be read or written.
+    #[error("could not access the key of {agent}")]
+    Io {
+        /// The agent.
+        agent: AgentId,
+        /// The cause.
         #[source]
         source: io::Error,
     },
     /// The key file can be read by users other than its owner.
     #[error("the key file of {agent} has mode {mode:o}; only its owner may access it")]
-    TooOpen { agent: AgentId, mode: u32 },
+    TooOpen {
+        /// The agent.
+        agent: AgentId,
+        /// The file's permission bits.
+        mode: u32,
+    },
     /// The key is not an `age` secret key.
     #[error("the key of {agent} is not a valid age secret key")]
-    Invalid { agent: AgentId },
+    Invalid {
+        /// The agent.
+        agent: AgentId,
+    },
     /// A key already exists, and replacing it would lock the agent out of its identity.
     #[error("a key for {agent} already exists")]
-    Exists { agent: AgentId },
+    Exists {
+        /// The agent.
+        agent: AgentId,
+    },
 }
 
 /// Keys kept as one file per agent, `<dir>/<agent>.key`, owner-only (mode 0600). A file written by
@@ -71,31 +87,44 @@ impl KeyFiles {
     ///
     /// # Errors
     ///
-    /// [`SecretError::Exists`] when the agent already has one; [`SecretError::Unreadable`] when
-    /// the file cannot be written.
+    /// [`SecretError::Exists`] when the agent already has one; [`SecretError::Io`] when the key
+    /// cannot be written, in which case no key file is left behind.
     pub async fn generate(&self, agent: AgentId) -> Result<(), SecretError> {
-        let unreadable = |source| SecretError::Unreadable { agent, source };
-        fs::create_dir_all(&self.dir).await.map_err(unreadable)?;
-        let mut file = match fs::OpenOptions::new()
+        let io = |source| SecretError::Io { agent, source };
+        fs::create_dir_all(&self.dir).await.map_err(io)?;
+        // Written whole beside the key, then linked into place: a failed write never leaves a
+        // half-written key, and `hard_link` refuses to replace an existing one.
+        let temporary = self.dir.join(format!("{agent}.key.tmp"));
+        let mut file = fs::OpenOptions::new()
             .write(true)
-            .create_new(true)
+            .create(true)
+            .truncate(true)
             .mode(0o600)
-            .open(self.path(agent))
+            .open(&temporary)
             .await
-        {
-            Ok(file) => file,
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                return Err(SecretError::Exists { agent });
-            }
-            Err(error) => return Err(unreadable(error)),
-        };
-        // Written in two parts so the secret is never copied into a plain `String`.
+            .map_err(io)?;
         let secret = AgentKey::generate().to_secret();
-        file.write_all(secret.expose_secret().as_bytes())
-            .await
-            .map_err(unreadable)?;
-        file.write_all(b"\n").await.map_err(unreadable)?;
-        file.flush().await.map_err(unreadable)
+        // The secret is written in two parts so it is never copied into a plain `String`.
+        let written = async {
+            file.write_all(secret.expose_secret().as_bytes()).await?;
+            file.write_all(b"\n").await?;
+            file.flush().await
+        }
+        .await;
+        let linked = match written {
+            Ok(()) => fs::hard_link(&temporary, self.path(agent)).await,
+            Err(error) => Err(error),
+        };
+        if let Err(error) = fs::remove_file(&temporary).await {
+            tracing::warn!(%error, path = %temporary.display(), "could not remove the temporary key file");
+        }
+        match linked {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                Err(SecretError::Exists { agent })
+            }
+            Err(error) => Err(io(error)),
+        }
     }
 }
 
@@ -103,7 +132,7 @@ impl SecretStorage for KeyFiles {
     fn key(&self, agent: AgentId) -> BoxFuture<'_, Result<AgentKey, SecretError>> {
         Box::pin(async move {
             let path = self.path(agent);
-            let unreadable = |source| SecretError::Unreadable { agent, source };
+            let unreadable = |source| SecretError::Io { agent, source };
             let mode = match fs::metadata(&path).await {
                 Ok(metadata) => metadata.permissions().mode() & 0o777,
                 Err(error) if error.kind() == ErrorKind::NotFound => {
@@ -203,6 +232,24 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[tokio::test]
+    async fn generating_leaves_only_the_key_even_after_a_crashed_attempt() {
+        let dir = tempfile::tempdir().unwrap();
+        // What an earlier attempt that died half way would have left behind.
+        write_key(dir.path(), AgentId::Liet, "half", 0o600).unwrap();
+        std::fs::rename(dir.path().join("liet.key"), dir.path().join("liet.key.tmp")).unwrap();
+        let keys = KeyFiles::new(dir.path());
+
+        keys.generate(AgentId::Liet).await.unwrap();
+
+        let files: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(files, vec!["liet.key"]);
+        assert!(keys.key(AgentId::Liet).await.is_ok());
     }
 
     #[tokio::test]

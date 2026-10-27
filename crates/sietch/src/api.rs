@@ -1,9 +1,9 @@
 //! The HTTP API for clients.
 //!
-//! `POST /query` with `Authorization: Bearer <token>` and a body `{"query": "..."}` answers as a
-//! server-sent event stream: `reasoning` and `text` events carry `{"text": "..."}` fragments, then
-//! a `done` event ends a complete answer, or an `error` event, `{"error": "..."}`, ends one that
-//! broke off.
+//! `POST /query` with `Authorization: Bearer <token>` and a body `{"agent": "liet", "query":
+//! "..."}` answers as a server-sent event stream: `reasoning` and `text` events carry `{"text":
+//! "..."}` fragments, then a `done` event ends a complete answer, or an `error` event, `{"error":
+//! "..."}`, ends one that broke off.
 
 use std::{convert::Infallible, sync::Arc};
 
@@ -27,8 +27,10 @@ use serde::Deserialize;
 use serde_json::json;
 use sietch_agents::{AgentError, Answer, AnswerEvent, FreeAgent, Query};
 use sietch_auth::{Auth, AuthError, Credential};
-use sietch_common::error_chain;
+use sietch_common::{AgentId, error_chain};
 use tokio::sync::mpsc;
+
+use crate::Served;
 
 /// How many answer events wait for a slow client before the turn waits for it.
 const ANSWER_BUFFER: usize = 32;
@@ -37,20 +39,32 @@ const ANSWER_BUFFER: usize = 32;
 struct AppState {
     auth: Arc<dyn Auth>,
     agent: FreeAgent,
+    served: Served,
 }
 
-/// The API, authenticating callers with `auth` and answering queries with `agent`.
-pub fn router(auth: Arc<dyn Auth>, agent: FreeAgent) -> Router {
+/// The API, authenticating callers with `auth` and answering queries to the `served` agents with
+/// `agent`.
+pub fn router(auth: Arc<dyn Auth>, agent: FreeAgent, served: Served) -> Router {
     Router::new()
         .route("/query", post(query))
-        .with_state(AppState { auth, agent })
+        .with_state(AppState {
+            auth,
+            agent,
+            served,
+        })
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct QueryBody {
+    agent: AgentId,
     query: String,
 }
+
+/// The agent asked for is not one this daemon serves.
+#[derive(Debug, thiserror::Error)]
+#[error("this daemon does not serve {0}")]
+struct NotServed(AgentId);
 
 /// Proof that the caller presented a credential the API's [`Auth`] accepted. Only the extractor
 /// builds one, so a handler that takes it cannot run for an unauthenticated caller. Being a
@@ -109,14 +123,19 @@ async fn query(
     State(state): State<AppState>,
     body: Result<Json<QueryBody>, JsonRejection>,
 ) -> Response {
-    let query = match body {
-        Ok(Json(body)) => match Query::parse(body.query) {
-            Ok(query) => query,
-            Err(error) => return failure(StatusCode::BAD_REQUEST, &error),
-        },
+    let (agent, query) = match body {
+        Ok(Json(body)) => {
+            if !state.served.contains(body.agent) {
+                return failure(StatusCode::NOT_FOUND, &NotServed(body.agent));
+            }
+            match Query::parse(body.query) {
+                Ok(query) => (body.agent, query),
+                Err(error) => return failure(StatusCode::BAD_REQUEST, &error),
+            }
+        }
         Err(rejection) => return failure(rejection.status(), &rejection),
     };
-    match state.agent.query(query).await {
+    match state.agent.query(agent, query).await {
         Ok(answer) => {
             let (client, events) = mpsc::channel(ANSWER_BUFFER);
             // Detached on purpose: the turn outlives the request, so an answer whose client left

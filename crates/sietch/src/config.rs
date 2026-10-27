@@ -1,7 +1,7 @@
 //! The daemon's configuration, read once at startup. The only module that reads the environment.
 //!
 //! Non-secret settings come from the JSON file named by `SIETCH_CONFIG`; the secrets come from
-//! `SIETCH_API_TOKEN` and `ANTHROPIC_API_KEY`.
+//! `SIETCH_API_TOKEN` and `ANTHROPIC_API_KEY`. The agents' keys are files in `keys_dir`.
 
 use std::{
     env::VarError,
@@ -25,8 +25,8 @@ const LOG_FILTER: &str = "RUST_LOG";
 pub struct Config {
     /// Where the HTTP API listens.
     pub listen: SocketAddr,
-    /// Where the local history log and ledger live.
-    pub data_dir: PathBuf,
+    /// Where the daemon keeps its data and where the agents' keys are.
+    pub directories: Directories,
     /// The model the free agent calls.
     pub model: ModelConfig,
     /// The price of each model, for the ledger.
@@ -35,6 +35,29 @@ pub struct Config {
     pub api_token: SecretString,
     /// The Anthropic API key.
     pub anthropic_api_key: SecretString,
+}
+
+/// The two folders the daemon uses, so the commands that only manage identity can read them
+/// without the API token or the Anthropic key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Directories {
+    /// The local history log, the ledger and the encrypted identities.
+    pub data_dir: PathBuf,
+    /// One key file per agent. Kept apart from `data_dir`, so the identities and the keys that
+    /// open them are never copied around together.
+    pub keys_dir: PathBuf,
+}
+
+impl Directories {
+    /// The directories from the config file named by the environment.
+    ///
+    /// # Errors
+    /// [`ConfigError`] when the file is not named, unreadable or invalid.
+    pub async fn from_env() -> Result<Self, ConfigError> {
+        let (path, file) = read_file().await?;
+        let file = parse_file(&path, &file)?;
+        Ok(file.directories())
+    }
 }
 
 /// The model the free agent calls.
@@ -51,8 +74,18 @@ pub struct ModelConfig {
 struct ConfigFile {
     listen: SocketAddr,
     data_dir: PathBuf,
+    keys_dir: PathBuf,
     model: ModelConfig,
     prices: PriceTable,
+}
+
+impl ConfigFile {
+    fn directories(&self) -> Directories {
+        Directories {
+            data_dir: self.data_dir.clone(),
+            keys_dir: self.keys_dir.clone(),
+        }
+    }
 }
 
 impl Config {
@@ -60,12 +93,8 @@ impl Config {
     ///
     /// # Errors
     /// [`ConfigError`] when a variable is missing or empty, or the file is unreadable or invalid.
-    pub fn from_env() -> Result<Self, ConfigError> {
-        let path = PathBuf::from(var(CONFIG_FILE)?);
-        let file = std::fs::read_to_string(&path).map_err(|source| ConfigError::Read {
-            path: path.clone(),
-            source,
-        })?;
+    pub async fn from_env() -> Result<Self, ConfigError> {
+        let (path, file) = read_file().await?;
         let api_token = SecretString::from(var(API_TOKEN)?);
         let anthropic_api_key = SecretString::from(var(ANTHROPIC_API_KEY)?);
         Self::parse(&path, &file, api_token, anthropic_api_key)
@@ -78,22 +107,41 @@ impl Config {
         api_token: SecretString,
         anthropic_api_key: SecretString,
     ) -> Result<Self, ConfigError> {
-        let file: ConfigFile = serde_json::from_str(file).map_err(|source| ConfigError::Parse {
-            path: path.to_owned(),
-            source,
-        })?;
-        if !file.prices.prices(&file.model.id) {
-            return Err(ConfigError::Unpriced(file.model.id));
-        }
+        let file = parse_file(path, file)?;
+        let directories = file.directories();
         Ok(Self {
             listen: file.listen,
-            data_dir: file.data_dir,
+            directories,
             model: file.model,
             prices: file.prices,
             api_token,
             anthropic_api_key,
         })
     }
+}
+
+/// The config file named by `SIETCH_CONFIG`, and where it is.
+async fn read_file() -> Result<(PathBuf, String), ConfigError> {
+    let path = PathBuf::from(var(CONFIG_FILE)?);
+    let file = tokio::fs::read_to_string(&path)
+        .await
+        .map_err(|source| ConfigError::Read {
+            path: path.clone(),
+            source,
+        })?;
+    Ok((path, file))
+}
+
+/// The config `file` found at `path`, checked: its model must have a price.
+fn parse_file(path: &Path, file: &str) -> Result<ConfigFile, ConfigError> {
+    let file: ConfigFile = serde_json::from_str(file).map_err(|source| ConfigError::Parse {
+        path: path.to_owned(),
+        source,
+    })?;
+    if !file.prices.prices(&file.model.id) {
+        return Err(ConfigError::Unpriced(file.model.id));
+    }
+    Ok(file)
 }
 
 /// The tracing filter from `RUST_LOG`, `info` when unset.
@@ -156,6 +204,7 @@ mod tests {
     const FILE: &str = r#"{
         "listen": "127.0.0.1:7878",
         "data_dir": "/var/lib/sietch",
+        "keys_dir": "/etc/sietch/keys",
         "model": {"id": "claude-opus-5-5", "max_tokens": 16000},
         "prices": {
             "claude-opus-5-5": {"input": "5", "output": "25", "cache_read": "0.50", "cache_write": "6.25"}
@@ -175,7 +224,13 @@ mod tests {
     fn reads_a_complete_file() {
         let config = parse(FILE).unwrap();
         assert_eq!(config.listen, "127.0.0.1:7878".parse().unwrap());
-        assert_eq!(config.data_dir, PathBuf::from("/var/lib/sietch"));
+        assert_eq!(
+            config.directories,
+            Directories {
+                data_dir: PathBuf::from("/var/lib/sietch"),
+                keys_dir: PathBuf::from("/etc/sietch/keys"),
+            }
+        );
         assert_eq!(config.model.id.as_str(), "claude-opus-5-5");
         assert_eq!(config.model.max_tokens.get(), 16_000);
     }

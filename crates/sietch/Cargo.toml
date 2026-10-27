@@ -11,6 +11,7 @@ publish = false
 anyhow = { workspace = true }
 axum = { workspace = true }
 axum-extra = { workspace = true }
+clap = { workspace = true }
 futures = { workspace = true }
 secrecy = { workspace = true }
 serde = { workspace = true }
@@ -18,9 +19,12 @@ serde_json = { workspace = true }
 sietch_agents = { workspace = true }
 sietch_auth = { workspace = true }
 sietch_common = { workspace = true }
+sietch_context = { workspace = true }
 sietch_history = { workspace = true }
+sietch_identity = { workspace = true }
 sietch_model = { workspace = true }
 sietch_observability = { workspace = true }
+sietch_secrets = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["fs", "macros", "net", "rt-multi-thread", "signal", "sync"] }
 tracing = { workspace = true }

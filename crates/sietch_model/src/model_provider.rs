@@ -17,7 +17,7 @@ pub trait ModelProvider: Send + Sync + fmt::Debug {
 }
 
 /// What one call asks the model.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ModelRequest {
     system: Option<String>,
     prompt: String,
@@ -51,6 +51,16 @@ impl ModelRequest {
     #[must_use]
     pub fn prompt(&self) -> &str {
         &self.prompt
+    }
+}
+
+impl fmt::Debug for ModelRequest {
+    /// The stable prefix carries an agent's private identity, so only its size is shown.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ModelRequest")
+            .field("system_bytes", &self.system.as_ref().map(String::len))
+            .field("prompt", &self.prompt)
+            .finish()
     }
 }
 
@@ -167,6 +177,16 @@ pub enum ModelError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_requests_debug_hides_the_private_prefix_but_not_the_prompt() {
+        let shown = format!(
+            "{:?}",
+            ModelRequest::new("Hi").with_system("a very private self")
+        );
+        assert!(!shown.contains("private"), "{shown}");
+        assert!(shown.contains("Hi"), "{shown}");
+    }
 
     #[test]
     fn model_id_refuses_empty_and_whitespace() {
