@@ -16,11 +16,7 @@ jobs:
     name: Nix Flake Check (${{ matrix.os }})
     # Skip CI if the head commit is an automated version bump
     if: "!startsWith(github.event.head_commit.message, 'chore(version):')"
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+    runs-on: sietch-builder
 
     permissions:
       contents: read
@@ -52,7 +48,7 @@ jobs:
     name: Semantic Release
     needs: check
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, 'chore(version):')
-    runs-on: ubuntu-latest
+    runs-on: sietch-builder
 
     permissions:
       contents: write
@@ -74,8 +70,8 @@ jobs:
 
       - name: Configure Git identity for Cocogitto
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "Pedro Gabriel"
+          git config user.email "pplanel@gmail.com"
 
       - name: Calculate and Execute Semantic Bump
         id: bump
