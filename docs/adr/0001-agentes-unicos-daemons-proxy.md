@@ -1,3 +1,0 @@
-# Agentes únicos; outros daemons são proxies; migração é failover
-
-Liet, Duncan e Thufir são únicos, nunca são duplicados e não ficam presos a nenhuma máquina. Podem existir vários daemons. Enquanto o principal está saudável, os outros só servem de proxy para o sistema local da sua máquina, e as sessões que rodam neles ficam disponíveis para os agentes. Migração não é um jeito de mudar de máquina para trabalhar. É failover: quando um daemon cai, outro assume o runtime e todos os processos principais migram para ele. O runtime e a evolução do self e da memória continuam atômicos. A alternativa óbvia, uma cópia do agente por máquina como no Claude Code de hoje, foi recusada porque divide a identidade.
