@@ -11,17 +11,17 @@ default:
 # Full local gate: format check, clippy, tests, and a stale-hakari check.
 check: fmt-check clippy test hakari-verify
 
-# Format every crate in place.
+# Format every crate in place (nightly rustfmt via $RUSTFMT; rustfmt.toml needs nightly).
 fmt:
     cargo fmt --all
 
-# Fail if anything is unformatted (CI-style).
+# Fail if anything is unformatted (CI-style, nightly rustfmt).
 fmt-check:
     cargo fmt --all -- --check
 
-# Clippy across the whole workspace; warnings are errors.
+# Clippy across the whole workspace on nightly (matches the flake check); warnings are errors.
 clippy:
-    cargo clippy --workspace --all-targets --all-features -- -D warnings
+    PATH="${SIETCH_NIGHTLY_BIN}:$PATH" cargo clippy --workspace --all-targets --all-features -- -D warnings
 
 # Run the test suite with nextest.
 test:
