@@ -2,6 +2,12 @@
 
 All notable changes to this workspace will be documented in this file.
 
+## [0.2.2] - 2026-10-27
+
+### Bug Fixes
+
+- Wrong bin ([`f169487`](https://github.com/org/repo/commit/f1694873fd2321c0b791a67fe5d7d9dd56c2e711))
+
 ## [0.2.1] - 2026-10-27
 
 ### Bug Fixes
