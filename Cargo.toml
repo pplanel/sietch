@@ -37,6 +37,40 @@ publish = false           # Flip to true in crates you distribute to crates.io
 
 [workspace.dependencies]
 my-workspace-hack = { path = "crates/my-workspace-hack" }
+sietch_agents = { path = "crates/sietch_agents" }
+sietch_auth = { path = "crates/sietch_auth" }
+sietch_common = { path = "crates/sietch_common" }
+sietch_history = { path = "crates/sietch_history" }
+sietch_model = { path = "crates/sietch_model" }
+sietch_observability = { path = "crates/sietch_observability" }
+
+# Bin plumbing only (main, setup).
+anyhow = "1.0.104"
+# HTTP API for clients, SSE streaming.
+axum = "0.8.9"
+# `Stream`, `BoxStream`/`BoxFuture` for the dyn-compatible async traits.
+futures = "0.3.34"
+# The Anthropic client, used only inside sietch_model's `ModelProvider` implementation.
+rig-core = { version = "0.44.0", features = ["reqwest"] }
+# API token and Anthropic key never reach `Debug` or logs.
+secrecy = "0.10.3"
+# Wire formats, config file and the local JSONL logs.
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+# Typed library errors.
+thiserror = "2.0.21"
+# Async runtime; local logs use its fs and sync.
+tokio = "1.54.1"
+# Structured logging.
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+# `QueryId`.
+uuid = { version = "1.29.0", features = ["v4", "serde"] }
+
+# Dev only: drive the router without a socket, read SSE bodies, temp log dirs.
+http-body-util = "0.1.5"
+tempfile = "3.27.0"
+tower = { version = "0.5.3", features = ["util"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
