@@ -1,0 +1,41 @@
+[package]
+name = "sietch_daemon"
+description = "The daemon: a runtime kernel that runs the services registered in it, and those services"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+axum = { workspace = true }
+futures = { workspace = true }
+secrecy = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sietch_agents = { workspace = true }
+sietch_auth = { workspace = true }
+sietch_common = { workspace = true }
+sietch_context = { workspace = true }
+sietch_history = { workspace = true }
+sietch_identity = { workspace = true }
+sietch_model = { workspace = true }
+sietch_observability = { workspace = true }
+sietch_secrets = { workspace = true }
+sietch_transport = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "macros", "net", "rt", "sync", "time"] }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+my-workspace-hack.workspace = true
+
+[dev-dependencies]
+test_support = { workspace = true }
+anyhow = { workspace = true }
+http-body-util = { workspace = true }
+tokio = { workspace = true, features = ["test-util"] }
+tower = { workspace = true }
+
+[lints]
+workspace = true

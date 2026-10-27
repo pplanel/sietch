@@ -71,7 +71,7 @@ The record of every session of every agent, kept apart from identity and from ru
 _Avoid_: memory, log
 
 **Runtime state**:
-What the principal needs to continue where it left off: open sessions, pending approvals, scheduled events, and the mandate.
+The state of every running service, which the services also use to reach each other. A service enters it when it is registered. Its durable part (open sessions, pending approvals, scheduled events, the mandate) is persisted through the state store and reloaded by the new principal; the rest lives only while the daemon runs. Each daemon writes its own part; the part only the principal operates is fenced by the mandate.
 
 **LeaseD**:
 The executable, one per machine and apart from the daemon, that holds the lease and the mandate: it outlives the daemon, watches its process and its heartbeat, refuses a write with an old mandate, and tells the daemon its role. The daemon reaches it through an IPC API. It is not a service of the daemon.

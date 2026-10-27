@@ -23,7 +23,7 @@ const LOG_FILTER: &str = "RUST_LOG";
 /// Everything the daemon needs to start.
 #[derive(Debug)]
 pub struct Config {
-    /// Where the HTTP API listens.
+    /// Where the HTTP transport listens.
     pub listen: SocketAddr,
     /// Where the daemon keeps its data and where the agents' keys are.
     pub directories: Directories,

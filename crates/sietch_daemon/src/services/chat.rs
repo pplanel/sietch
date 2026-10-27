@@ -1,57 +1,65 @@
-//! The HTTP API for clients.
+//! The Chat service: Pedro asks an agent, and its free agent answers.
 //!
-//! `POST /query` with `Authorization: Bearer <token>` and a body `{"agent": "liet", "query":
+//! Over HTTP, `POST /query` with a body `{"agent": "liet", "query":
 //! "..."}` answers as a server-sent event stream: `reasoning` and `text` events carry `{"text":
 //! "..."}` fragments, then a `done` event ends a complete answer, or an `error` event, `{"error":
 //! "..."}`, ends one that broke off.
 
-use std::{convert::Infallible, sync::Arc};
+mod served;
+
+use std::convert::Infallible;
 
 use axum::{
     Json, Router,
-    extract::{FromRequestParts, State, rejection::JsonRejection},
-    http::{HeaderValue, StatusCode, header, request::Parts},
+    extract::{State, rejection::JsonRejection},
+    http::StatusCode,
     response::{
         IntoResponse, Response,
         sse::{Event, KeepAlive, Sse},
     },
     routing::post,
 };
-use axum_extra::{
-    TypedHeader,
-    headers::{Authorization, authorization::Bearer},
-    typed_header::TypedHeaderRejection,
-};
 use futures::{StreamExt, stream};
 use serde::Deserialize;
 use serde_json::json;
+pub use served::{Served, ServedError};
 use sietch_agents::{AgentError, Answer, AnswerEvent, FreeAgent, Query};
-use sietch_auth::{Auth, AuthError, Credential};
 use sietch_common::{AgentId, error_chain};
+use sietch_transport::Http;
 use tokio::sync::mpsc;
 
-use crate::Served;
+use crate::Service;
 
 /// How many answer events wait for a slow client before the turn waits for it.
 const ANSWER_BUFFER: usize = 32;
 
+/// Answers queries to the agents this daemon serves.
 #[derive(Debug, Clone)]
-struct AppState {
-    auth: Arc<dyn Auth>,
+pub struct ChatService {
     agent: FreeAgent,
     served: Served,
 }
 
-/// The API, authenticating callers with `auth` and answering queries to the `served` agents with
-/// `agent`.
-pub fn router(auth: Arc<dyn Auth>, agent: FreeAgent, served: Served) -> Router {
-    Router::new()
-        .route("/query", post(query))
-        .with_state(AppState {
-            auth,
-            agent,
-            served,
-        })
+impl ChatService {
+    /// The service, answering queries to the `served` agents with `agent`.
+    #[must_use]
+    pub const fn new(agent: FreeAgent, served: Served) -> Self {
+        Self { agent, served }
+    }
+}
+
+impl Service for ChatService {
+    type Transport = Http;
+
+    fn name(&self) -> &'static str {
+        "chat"
+    }
+
+    fn endpoint(&self) -> Router {
+        Router::new()
+            .route("/query", post(query))
+            .with_state(self.clone())
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -66,61 +74,8 @@ struct QueryBody {
 #[error("this daemon does not serve {0}")]
 struct NotServed(AgentId);
 
-/// Proof that the caller presented a credential the API's [`Auth`] accepted. Only the extractor
-/// builds one, so a handler that takes it cannot run for an unauthenticated caller. Being a
-/// [`FromRequestParts`] extractor, it runs before any body extractor.
-#[derive(Debug)]
-struct Authenticated(());
-
-impl FromRequestParts<AppState> for Authenticated {
-    type Rejection = Unauthenticated;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
-        let TypedHeader(Authorization(bearer)) =
-            TypedHeader::<Authorization<Bearer>>::from_request_parts(parts, state)
-                .await
-                .map_err(Unauthenticated::NoBearerToken)?;
-        state
-            .auth
-            .authenticate(&Credential::bearer(bearer.token()))
-            .map_err(Unauthenticated::Refused)?;
-        Ok(Self(()))
-    }
-}
-
-/// Why a caller was not authenticated. Every variant answers the same 401, so the response does
-/// not tell a caller which part was wrong.
-#[derive(Debug, thiserror::Error)]
-enum Unauthenticated {
-    /// No `Authorization: Bearer <token>` header, or one that does not parse.
-    #[error("no bearer token")]
-    NoBearerToken(#[source] TypedHeaderRejection),
-    /// The token was refused.
-    #[error("the credential was refused")]
-    Refused(#[source] AuthError),
-}
-
-impl IntoResponse for Unauthenticated {
-    fn into_response(self) -> Response {
-        tracing::debug!(reason = %error_chain(&self), "refusing an unauthenticated call");
-        let mut response = (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({"error": "unauthenticated"})),
-        )
-            .into_response();
-        response
-            .headers_mut()
-            .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
-        response
-    }
-}
-
 async fn query(
-    _: Authenticated,
-    State(state): State<AppState>,
+    State(state): State<ChatService>,
     body: Result<Json<QueryBody>, JsonRejection>,
 ) -> Response {
     let (agent, query) = match body {

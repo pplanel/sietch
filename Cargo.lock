@@ -1735,6 +1735,7 @@ dependencies = [
  "sync_wrapper",
  "tinystr",
  "tokio",
+ "tokio-util",
  "tower",
  "tracing",
  "tracing-core",
@@ -2756,30 +2757,14 @@ name = "sietch"
 version = "0.3.0"
 dependencies = [
  "anyhow",
- "axum",
- "axum-extra",
  "clap",
- "futures",
- "http-body-util",
  "my-workspace-hack",
- "secrecy",
- "serde",
- "serde_json",
- "sietch_agents",
- "sietch_auth",
  "sietch_common",
- "sietch_context",
- "sietch_history",
+ "sietch_daemon",
  "sietch_identity",
- "sietch_model",
- "sietch_observability",
  "sietch_secrets",
- "test_support",
- "thiserror 2.0.21",
  "tokio",
- "tower",
  "tracing",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -2831,6 +2816,37 @@ dependencies = [
  "test_support",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "sietch_daemon"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "futures",
+ "http-body-util",
+ "my-workspace-hack",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sietch_agents",
+ "sietch_auth",
+ "sietch_common",
+ "sietch_context",
+ "sietch_history",
+ "sietch_identity",
+ "sietch_model",
+ "sietch_observability",
+ "sietch_secrets",
+ "sietch_transport",
+ "test_support",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -2902,6 +2918,26 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "sietch_transport"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "axum-extra",
+ "http-body-util",
+ "my-workspace-hack",
+ "secrecy",
+ "serde_json",
+ "sietch_auth",
+ "sietch_common",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tower",
  "tracing",
 ]
 
