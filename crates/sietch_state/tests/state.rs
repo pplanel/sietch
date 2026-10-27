@@ -123,3 +123,12 @@ fn a_key_is_slash_separated_non_empty_segments() {
         assert!(Key::parse(bad).is_err(), "{bad:?}");
     }
 }
+
+#[tokio::test]
+async fn deleting_an_absent_key_changes_nothing() -> anyhow::Result<()> {
+    let state = State::start();
+    let before = state.snapshot();
+    state.delete(&key("session/none")?, Expected::Any).await?;
+    assert!(std::sync::Arc::ptr_eq(&before, &state.snapshot()));
+    Ok(())
+}

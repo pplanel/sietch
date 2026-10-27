@@ -105,17 +105,16 @@ impl NatsConnection {
     /// # Errors
     /// [`StorageError::Operation`] when `JetStream` refuses to open or create it.
     pub async fn kv(&self, name: &str) -> Result<NatsKv, StorageError> {
-        let store = match self.jetstream.get_key_value(name).await {
-            Ok(store) => store,
-            Err(_) => self
-                .jetstream
-                .create_key_value(kv::Config {
-                    bucket: name.to_owned(),
-                    ..kv::Config::default()
-                })
-                .await
-                .map_err(operation)?,
-        };
+        // Creating a bucket that exists with the same configuration returns it, so one call opens
+        // or creates it, and every failure is a real one.
+        let store = self
+            .jetstream
+            .create_key_value(kv::Config {
+                bucket: name.to_owned(),
+                ..kv::Config::default()
+            })
+            .await
+            .map_err(operation)?;
         Ok(NatsKv { store })
     }
 }

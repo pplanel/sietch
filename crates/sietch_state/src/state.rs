@@ -78,6 +78,9 @@ struct Write {
 impl State {
     /// An empty state, with its writer running on the current Tokio runtime until the last clone
     /// is dropped.
+    ///
+    /// # Panics
+    /// Outside a Tokio runtime, as `tokio::spawn` does.
     #[must_use]
     pub fn start() -> Self {
         let (writes, pending) = mpsc::channel(PENDING_WRITES);
@@ -181,8 +184,9 @@ impl Snapshot {
             .filter(move |key| key.is_under(prefix))
     }
 
-    /// Apply one write, if `expected` holds, into the next snapshot.
-    fn apply(&self, write: &Write) -> Result<(Self, Version), StateError> {
+    /// Apply one write, if `expected` holds: the next snapshot, or `None` when removing a key
+    /// that is already absent changes nothing.
+    fn apply(&self, write: &Write) -> Result<(Option<Self>, Version), StateError> {
         let current = self.entries.get(&write.key).map(|entry| entry.version);
         let holds = match write.expected {
             Expected::Any => true,
@@ -193,6 +197,9 @@ impl Snapshot {
             return Err(StateError::Conflict {
                 key: write.key.clone(),
             });
+        }
+        if write.value.is_none() && current.is_none() {
+            return Ok((None, Version(self.last)));
         }
         let mut next = self.clone();
         next.last += 1;
@@ -211,7 +218,7 @@ impl Snapshot {
                 next.entries.remove(&write.key);
             }
         }
-        Ok((next, version))
+        Ok((Some(next), version))
     }
 }
 
@@ -220,7 +227,9 @@ async fn write_all(mut pending: mpsc::Receiver<Write>, publish: watch::Sender<Ar
     while let Some(write) = pending.recv().await {
         let current = Arc::clone(&publish.borrow());
         let outcome = current.apply(&write).map(|(next, version)| {
-            publish.send_replace(Arc::new(next));
+            if let Some(next) = next {
+                publish.send_replace(Arc::new(next));
+            }
             version
         });
         // The caller may have stopped waiting; the write stands either way.

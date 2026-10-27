@@ -1,6 +1,6 @@
 # 05: Storage and state
 
-**What to build:** Two primitives. **Storage**: a `StorageBackend` trait that only connects and disconnects; each specialization's connection is that backend's own interface (SQL for DuckDB, key-value for Valkey, KV and streams for NATS). **State**: the runtime state as an object in memory, written through a channel by a single writer and read directly through an `Arc` of the current snapshot. State is not a service and has no transport; whether it becomes one is decided later. History, ledger and identity are not stored in the state: they stay primitives of their own (a future SessionService composes them with the state).
+**What to build:** Two primitives. **Storage**: a `StorageBackend` trait that only connects and disconnects; each specialization's connection is that backend's own interface (SQL for DuckDB, key-value for Valkey, KV buckets for NATS; NATS streams come with 14b). **State**: the runtime state as an object in memory, written through a channel by a single writer and read directly through an `Arc` of the current snapshot. State is not a service and has no transport; whether it becomes one is decided later. History, ledger and identity are not stored in the state: they stay primitives of their own (a future SessionService composes them with the state).
 
 **Blocked by:** 01a (Daemon runtime kernel).
 

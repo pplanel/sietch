@@ -26,7 +26,7 @@ impl DuckDb {
 }
 
 /// An open `DuckDB` database: it runs SQL. `DuckDB` calls block, so each runs on the blocking pool.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct DuckDbConnection {
     connection: Arc<Mutex<Connection>>,
 }
@@ -66,7 +66,8 @@ impl StorageBackend for DuckDb {
     }
 
     async fn disconnect(&self, connection: DuckDbConnection) -> Result<(), StorageError> {
-        // A clone still held elsewhere keeps the database open; it closes when the last one goes.
+        // The connection is not `Clone`, so the only other holder of the `Arc` is a call still
+        // running on the blocking pool; the database closes when it ends.
         let Ok(connection) = Arc::try_unwrap(connection.connection) else {
             return Ok(());
         };
