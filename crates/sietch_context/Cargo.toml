@@ -1,0 +1,22 @@
+[package]
+name = "sietch_context"
+description = "Assembles each call to the model: stable prefix, identity core, then the query"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+sietch_common = { workspace = true }
+sietch_identity = { workspace = true }
+sietch_model = { workspace = true }
+thiserror = { workspace = true }
+my-workspace-hack.workspace = true
+
+[dev-dependencies]
+sietch_secrets = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[lints]
+workspace = true

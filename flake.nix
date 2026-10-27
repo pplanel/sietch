@@ -134,9 +134,12 @@
                 (craneLib.fileset.commonCargoSources ./crates/sietch_agents)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_auth)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_common)
+                (craneLib.fileset.commonCargoSources ./crates/sietch_context)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_history)
+                (craneLib.fileset.commonCargoSources ./crates/sietch_identity)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_model)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_observability)
+                (craneLib.fileset.commonCargoSources ./crates/sietch_secrets)
               ]
               ++ crateFiles);
           };

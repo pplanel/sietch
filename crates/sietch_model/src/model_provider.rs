@@ -19,6 +19,7 @@ pub trait ModelProvider: Send + Sync + fmt::Debug {
 /// What one call asks the model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelRequest {
+    system: Option<String>,
     prompt: String,
 }
 
@@ -27,8 +28,23 @@ impl ModelRequest {
     #[must_use]
     pub fn new(prompt: impl Into<String>) -> Self {
         Self {
+            system: None,
             prompt: prompt.into(),
         }
+    }
+
+    /// This call with `system` as its stable prefix: the instructions that come before the
+    /// conversation and that the provider can cache across calls.
+    #[must_use]
+    pub fn with_system(mut self, system: impl Into<String>) -> Self {
+        self.system = Some(system.into());
+        self
+    }
+
+    /// The stable prefix, if the call has one.
+    #[must_use]
+    pub fn system(&self) -> Option<&str> {
+        self.system.as_deref()
     }
 
     /// The user message.

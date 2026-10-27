@@ -4,7 +4,7 @@ use std::fmt;
 
 use futures::{Stream, StreamExt, stream};
 use rig_core::{
-    completion::{CompletionRequest, CompletionResponse},
+    completion::{CacheRetention, CompletionRequest, CompletionResponse},
     driver::Model,
     providers::anthropic::{Anthropic, Messages},
     streaming::{CompletionStream, Item, StreamEvent},
@@ -49,10 +49,14 @@ impl fmt::Debug for AnthropicModel {
 
 impl ModelProvider for AnthropicModel {
     fn stream(&self, request: ModelRequest) -> ModelStream {
-        let request = CompletionRequest::new(request.prompt())
+        let mut completion = CompletionRequest::new(request.prompt())
             .additional_params(json!({"thinking": {"type": "adaptive", "display": "summarized"}}))
+            .cache(CacheRetention::Short)
             .max_tokens(self.max_tokens);
-        match self.model.stream(request) {
+        if let Some(system) = request.system() {
+            completion = completion.preamble(system);
+        }
+        match self.model.stream(completion) {
             Ok(streamed) => relay(streamed, self.id.clone()).boxed(),
             Err(error) => stream::iter([Err(ModelError::Open(Box::new(error)))]).boxed(),
         }

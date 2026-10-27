@@ -40,16 +40,23 @@ my-workspace-hack = { path = "crates/my-workspace-hack" }
 sietch_agents = { path = "crates/sietch_agents" }
 sietch_auth = { path = "crates/sietch_auth" }
 sietch_common = { path = "crates/sietch_common" }
+sietch_context = { path = "crates/sietch_context" }
 sietch_history = { path = "crates/sietch_history" }
+sietch_identity = { path = "crates/sietch_identity" }
 sietch_model = { path = "crates/sietch_model" }
 sietch_observability = { path = "crates/sietch_observability" }
+sietch_secrets = { path = "crates/sietch_secrets" }
 
+# Seals each agent's identity with its own key (ADR 0002), inside sietch_secrets only; not hand-rolled crypto.
+age = "0.12.1"
 # Bin plumbing only (main, setup).
 anyhow = "1.0.104"
 # HTTP API for clients, SSE streaming.
 axum = "0.8.9"
 # `TypedHeader<Authorization<Bearer>>`: the API reads the bearer token as a typed header.
 axum-extra = { version = "0.12.6", default-features = false, features = ["typed-header"] }
+# The daemon's command line: `--as <agent>` and the `keygen` and `import` subcommands.
+clap = { version = "4.6.7", features = ["derive"] }
 # `Stream`, `BoxStream`/`BoxFuture` for the dyn-compatible async traits.
 futures = "0.3.34"
 # The Anthropic client, used only inside sietch_model's `ModelProvider` implementation.

@@ -1,0 +1,23 @@
+[package]
+name = "sietch_identity"
+description = "Identity of the agents: encrypted at rest with each agent's own key"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+futures = { workspace = true }
+sietch_common = { workspace = true }
+sietch_secrets = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs"] }
+my-workspace-hack.workspace = true
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["fs", "macros", "rt"] }
+
+[lints]
+workspace = true
