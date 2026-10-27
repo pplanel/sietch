@@ -1,28 +1,18 @@
-//! `sietch`: starts the daemon and serves the HTTP API until interrupted, or manages the
-//! identity of the agents.
+//! `sietch`: runs the daemon until interrupted, or manages the identity of the agents.
 
 use std::{path::PathBuf, sync::Arc};
 
 use anyhow::Context as _;
 use clap::{Parser, Subcommand};
-use sietch::{Config, Directories, Served, log_filter, router};
-use sietch_agents::FreeAgent;
-use sietch_auth::TokenAuth;
-use sietch_common::{AgentId, SystemClock};
-use sietch_context::Context;
-use sietch_history::LocalHistory;
+use sietch_common::AgentId;
+use sietch_daemon::{Config, Daemon, Directories, start_logging};
 use sietch_identity::{Identity, Import, LocalIdentityStore};
-use sietch_model::AnthropicModel;
-use sietch_observability::{LocalLedger, Observability};
 use sietch_secrets::KeyFiles;
 
 /// The sietch daemon: the body where Liet, Duncan and Thufir live.
 #[derive(Debug, Parser)]
-#[command(version, args_conflicts_with_subcommands = true)]
+#[command(version)]
 struct Cli {
-    /// Serve only this agent. Without it the daemon serves every agent whose identity it can open.
-    #[arg(long = "as", value_name = "AGENT")]
-    only: Option<AgentId>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -47,9 +37,7 @@ enum Command {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    tracing_subscriber::fmt()
-        .with_env_filter(log_filter().context("could not configure logging")?)
-        .init();
+    start_logging().context("could not start the logging")?;
     match cli.command {
         Some(Command::Keygen { agent }) => keygen(agent).await,
         Some(Command::Import {
@@ -57,7 +45,7 @@ async fn main() -> anyhow::Result<()> {
             self_file,
             moments_file,
         }) => import(agent, self_file, moments_file).await,
-        None => serve(cli.only).await,
+        None => serve().await,
     }
 }
 
@@ -104,43 +92,12 @@ async fn import(agent: AgentId, self_file: PathBuf, moments_file: PathBuf) -> an
     Ok(())
 }
 
-async fn serve(only: Option<AgentId>) -> anyhow::Result<()> {
+async fn serve() -> anyhow::Result<()> {
     let config = Config::from_env()
         .await
         .context("could not configure the daemon")?;
-    let data_dir = &config.directories.data_dir;
-    tokio::fs::create_dir_all(data_dir)
-        .await
-        .with_context(|| format!("could not create {}", data_dir.display()))?;
-    let identity = local_identity(&config.directories);
-    let served = Served::resolve(&identity, only)
-        .await
-        .context("could not decide which agents to serve")?;
-    let history = LocalHistory::open(data_dir.join("history.jsonl")).await?;
-    let ledger = LocalLedger::open(data_dir.join("ledger.jsonl")).await?;
-    let model = AnthropicModel::new(
-        &config.anthropic_api_key,
-        config.model.id.clone(),
-        config.model.max_tokens.get(),
-    );
-    let agent = FreeAgent::new(
-        Context::new(identity),
-        Arc::new(model),
-        Arc::new(history),
-        Observability::new(config.prices, Arc::new(ledger)),
-        Arc::new(SystemClock),
-    );
-    let agents: Vec<_> = served.agents().collect();
-    let app = router(Arc::new(TokenAuth::new(config.api_token)), agent, served);
-
-    let listener = tokio::net::TcpListener::bind(config.listen)
-        .await
-        .with_context(|| format!("could not listen on {}", config.listen))?;
-    tracing::info!(listen = %config.listen, model = %config.model.id, ?agents, "sietch daemon serving");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown())
-        .await
-        .context("the HTTP server failed")
+    Daemon::new(config).run(shutdown()).await;
+    Ok(())
 }
 
 /// Resolves on Ctrl-C. If the signal cannot be listened for, the daemon stops rather than run
@@ -157,28 +114,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn started_with_as_it_serves_that_one_agent() {
-        let cli = Cli::try_parse_from(["sietch", "--as", "liet"]).unwrap();
-        assert_eq!(cli.only, Some(AgentId::Liet));
-        assert!(cli.command.is_none());
-    }
-
-    #[test]
-    fn started_with_nothing_it_serves_every_agent_it_can() {
+    fn started_with_nothing_it_runs_the_daemon() {
         let cli = Cli::try_parse_from(["sietch"]).unwrap();
-        assert_eq!(cli.only, None);
         assert!(cli.command.is_none());
     }
 
     #[test]
     fn a_name_that_is_not_an_agent_is_refused() {
-        assert!(Cli::try_parse_from(["sietch", "--as", "paul"]).is_err());
         assert!(Cli::try_parse_from(["sietch", "keygen", "paul"]).is_err());
-    }
-
-    #[test]
-    fn as_cannot_be_combined_with_a_subcommand() {
-        assert!(Cli::try_parse_from(["sietch", "--as", "liet", "keygen", "duncan"]).is_err());
     }
 
     #[test]

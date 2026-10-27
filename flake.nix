@@ -135,11 +135,13 @@
                 (craneLib.fileset.commonCargoSources ./crates/sietch_auth)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_common)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_context)
+                (craneLib.fileset.commonCargoSources ./crates/sietch_daemon)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_history)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_identity)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_model)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_observability)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_secrets)
+                (craneLib.fileset.commonCargoSources ./crates/sietch_transport)
                 (craneLib.fileset.commonCargoSources ./crates/test_support)
               ]
               ++ crateFiles);

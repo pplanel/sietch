@@ -1,9 +1,8 @@
-//! The sietch daemon: its configuration, which agents it serves and its HTTP API.
+//! The sietch CLI, and the `/query` API that served ticket 01: kept here, unregistered, until a
+//! service encapsulates it (ADR 0011).
 
 mod api;
-mod config;
 mod served;
 
 pub use api::router;
-pub use config::{Config, ConfigError, Directories, ModelConfig, log_filter};
 pub use served::{Served, ServedError};

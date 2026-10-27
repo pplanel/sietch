@@ -1,0 +1,29 @@
+[package]
+name = "sietch_transport"
+description = "The transports, a primitive: what carries a service's communication (HTTP now)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+axum = { workspace = true }
+axum-extra = { workspace = true }
+serde_json = { workspace = true }
+sietch_auth = { workspace = true }
+sietch_common = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["net"] }
+tower = { workspace = true }
+tracing = { workspace = true }
+my-workspace-hack.workspace = true
+
+[dev-dependencies]
+anyhow = { workspace = true }
+http-body-util = { workspace = true }
+secrecy = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,19 @@
+//! The daemon: a runtime kernel that runs the services registered in it (ADR 0011). The kernel
+//! (registry, health, service lifecycle) names no transport; the services, modules of this crate,
+//! choose theirs.
+
+mod config;
+mod daemon;
+mod health;
+mod logging;
+mod registry;
+mod service;
+mod services;
+
+pub use config::{Config, ConfigError, Directories};
+pub use daemon::Daemon;
+pub use health::{HealthReport, HealthView, ServiceHealth};
+pub use logging::{LoggingError, start_logging};
+pub use registry::{HealthPolicy, Registry};
+pub use service::{Health, Service, ServiceError, Shutdown, Status};
+pub use services::HealthService;
