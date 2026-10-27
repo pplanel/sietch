@@ -1,4 +1,7 @@
-name: CI & Release
+name: CI
+
+# Runs on the self-hosted Mac labelled `sietch-builder`, which already has Nix.
+# Releases live in release.yml.
 
 on:
   pull_request:
@@ -6,108 +9,36 @@ on:
     branches:
       - main
 
-# Prevent concurrent releases from racing on main
+permissions: {}
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   check:
-    name: Nix Flake Check (${{ matrix.os }})
+    name: Nix Flake Check
     # Skip CI if the head commit is an automated version bump
     if: "!startsWith(github.event.head_commit.message, 'chore(version):')"
     runs-on: sietch-builder
 
     permissions:
       contents: read
-      id-token: write
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           # Full history and tags are mandatory for cog and git-cliff
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@main
-
-      - name: Setup Magic Nix Cache
-        uses: DeterminateSystems/magic-nix-cache-action@main
+      # The runner service doesn't go through a login shell, so put the Mac's Nix on PATH.
+      - name: Use the Mac's Nix
+        run: echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
 
       - name: Verify Conventional Commits
-        # On PRs, lint from the latest tag to the PR HEAD
-        run: |
-          nix develop --command cog check --from-latest-tag
+        run: nix develop --command cog check --from-latest-tag
 
       - name: Run Nix Flake Checks (Clippy, Nextest, Fmt, Hakari, Build)
-        run: |
-          nix flake check -L
-
-  release:
-    name: Semantic Release
-    needs: check
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !startsWith(github.event.head_commit.message, 'chore(version):')
-    runs-on: sietch-builder
-
-    permissions:
-      contents: write
-      id-token: write
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          # Use a GitHub App token or PAT here if `main` has branch protection enabled
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Install Nix
-        uses: DeterminateSystems/nix-installer-action@main
-
-      - name: Setup Magic Nix Cache
-        uses: DeterminateSystems/magic-nix-cache-action@main
-
-      - name: Configure Git identity for Cocogitto
-        run: |
-          git config user.name "Pedro Gabriel"
-          git config user.email "pplanel@gmail.com"
-
-      - name: Calculate and Execute Semantic Bump
-        id: bump
-        run: |
-          # Dry-run first so commits like `chore:` or `ci:` exit cleanly without failing CI
-          VERSION=$(nix develop --command cog bump --auto --dry-run 2>/dev/null || true)
-
-          if [ -z "$VERSION" ]; then
-            echo "No releasable commits found since latest tag. Skipping release."
-            echo "released=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          echo "Bumping workspace to v$VERSION..."
-          nix develop --command cog bump --auto
-
-          echo "released=true" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-
-      - name: Build Release Binary & Create GitHub Release
-        if: steps.bump.outputs.released == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ steps.bump.outputs.version }}
-        run: |
-          # Build the default package from the freshly bumped commit
-          nix build .#default -L
-
-          # Package the compiled binary into a release archive
-          tar -czvf "sietch-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz" -C result/bin .
-
-          # Extract only the latest version's markdown notes via git-cliff
-          nix develop --command git cliff --latest --strip all > RELEASE_NOTES.md
-
-          # Create the GitHub Release and attach the binary archive
-          gh release create "v${VERSION}" \
-            "sietch-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
-            --title "v${VERSION}" \
-            --notes-file RELEASE_NOTES.md
+        run: nix flake check -L
