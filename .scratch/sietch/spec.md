@@ -143,7 +143,7 @@ The agents are unique and not tied to any machine. The identity (self and diary)
 ### Middleware
 89. As a module author, I want hooks before and after each turn and each tool, so that modules extend the loop without changing it.
 
-### Lease service and daemon core (proposed, ADR 0009 and 0010)
+### Lease service and daemon core (ADR 0009 and 0010)
 90. As Pedro, I want the lease and the mandate held by a process of its own, so that it stays up when the daemon crashes.
 91. As Pedro, I want that process to notice the daemon dying, by its process exiting or by the lease no longer being renewed, so that a SIGKILL and a hang are both handled.
 92. As Pedro, I want the daemons to share one arbiter that is not a single point of failure, so that failover works when any one machine is down.
@@ -156,8 +156,8 @@ The agents are unique and not tied to any machine. The identity (self and diary)
 - **New repo**, with `rig` as a library. `in_a_diet` serves only as a reference; nothing is ported (ADR 0007).
 - **Unique agents**, never duplicated and not tied to any machine. One principal at a time runs the whole runtime; the other daemons are proxies of the local system and stay on hot standby (ADR 0001, 0008).
 - **Failover:** a lease held through the lease service; every write carries the mandate and an old mandate is refused. The one that takes over is the first healthy proxy in a fixed priority list. The free agents, the sessions, the queue and the events are recovered. The interrupted turn restarts without redoing interrupted tools (ADR 0008, 0009).
-- **Lease service:** a process of its own per machine that outlives the daemon, watches its process and its heartbeat, and holds the lease and the mandate. The daemons share a NATS JetStream cluster (3 voters) as arbiter and as the bus for events. A principal that cannot renew its lease stops (ADR 0009, proposed).
-- **Daemon core and transports:** the daemon is a set of routines under a supervisor; HTTP is a thin transport over its in-process interface, and gRPC stays the channel for commanding a proxy (ADR 0010, proposed).
+- **Lease service:** a process of its own per machine that outlives the daemon, watches its process and its heartbeat, and holds the lease and the mandate. The daemons share a NATS JetStream cluster (3 voters) as arbiter and as the bus for events. A principal that cannot renew its lease stops (ADR 0009).
+- **Daemon core and transports:** the daemon is a set of routines under a supervisor; HTTP is a thin transport over its in-process interface, and gRPC stays the channel for commanding a proxy (ADR 0010).
 - **Three storage layers**, each behind a trait:
   - identity, encrypted by the agent's key;
   - history, through `HistoryWriter` and `HistoryReader` (the local log is the default);

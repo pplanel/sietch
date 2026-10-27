@@ -1,6 +1,6 @@
 # The lease service is a process of its own, arbitrated by NATS JetStream
 
-Status: proposed (2026-10-27), for Pedro's review.
+Status: accepted (2026-10-27, PR #5).
 
 The lease and the mandate are held by a **lease service**: one process per machine, separate from the daemon, that does not stop when the daemon dies and that watches it. It sees the daemon's process exit (SIGKILL, crash) and it sees the lease stop being renewed (a hang, or a daemon on another machine); either is enough to react. The lease service owns the rules (who holds the lease, the mandate, the refusal of an old mandate, who becomes principal next) and tells the daemon, as a view that can be watched, which role it has.
 

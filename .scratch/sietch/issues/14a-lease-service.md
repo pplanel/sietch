@@ -4,7 +4,7 @@
 
 **Blocked by:** 05 (State store and mandate), 01a (Daemon core and transports). Outside this repo: the NATS cluster, 3 voters, running through nix-darwin (Pedro reviews that PR).
 
-**Status:** proposed (needs Pedro's ok on ADR 0009). It may be split when it is planned.
+**Status:** ready-for-agent. It may be split when it is planned.
 
 **Conventions:** follow the "Working on a ticket" section of `CLAUDE.md` and `CONVENTIONS.md`. A new crate or a new dependency (the NATS client) only with Pedro's ok (skill `add-dependency`; a new crate follows §17). Gate: `just check` green.
 

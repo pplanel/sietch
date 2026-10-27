@@ -75,7 +75,7 @@ flowchart LR
 
 | Piece | What it is | Source |
 |---|---|---|
-| Daemon | Long-lived process, queryable at any time: a set of routines under a supervisor, reached through transports. Any daemon can be principal; only the role changes. | [D] 10, 56; [P] ADR 0010 |
+| Daemon | Long-lived process, queryable at any time: a set of routines under a supervisor, reached through transports. Any daemon can be principal; only the role changes. | [D] 10, 56; ADR 0010 |
 | Principal | One at a time. Runs everything: free agents, sessions, loop, tools, guardrails, events, queue. | [D] 54 |
 | Proxy | Gives access to its machine's local system (commands, files, processes and terminals) and stays in hot standby. | [D] 50, 54, 58, 59 |
 | Agent | Unique, never duplicated, not tied to a machine. | [D] 28, 51; ADR 0001 |
@@ -83,19 +83,19 @@ flowchart LR
 | Catalog service | Single and separate. Holds capabilities and profiles (`agent.md`). Pedro manages it; an agent proposes through approval. | [D] 61, 63, 64 |
 | Identity storage | Encrypted with the agent's key. | [D] 13, 16; ADR 0002 |
 | History storage | Read and write through traits with adapters; the default is the local log. | [D] 25, 53 |
-| Lease service | One process per machine, apart from the daemon: outlives it, watches its process and its heartbeat, holds the lease and the mandate, refuses an old mandate, and tells the daemon its role. | [P] ADR 0009 |
-| State store | Persists the runtime state (open sessions, approval queue, scheduled events), each module its part, behind a trait: reads, writes conditional on a version, watch. Every write carries the mandate. | [D] 59, 62; [P] ADR 0009 |
-| NATS cluster | The arbiter the daemons share (3 voters: the VPS and two Macs) and the bus for events. | [P] ADR 0009 |
+| Lease service | One process per machine, apart from the daemon: outlives it, watches its process and its heartbeat, holds the lease and the mandate, refuses an old mandate, and tells the daemon its role. | ADR 0009 |
+| State store | Persists the runtime state (open sessions, approval queue, scheduled events), each module its part, behind a trait: reads, writes conditional on a version, watch. Every write carries the mandate. | [D] 59, 62; ADR 0009 |
+| NATS cluster | The arbiter the daemons share (3 voters: the VPS and two Macs) and the bus for events. | ADR 0009 |
 | Self evolution | Process separate from sessions (dreaming is out of scope). | [D] 34, 39 |
 
 ## 3. Daemon modules
 
 | Module | Responsibility | Boundary (trait) | Source |
 |---|---|---|---|
-| Daemon core | What the daemon can do, as an in-process interface, under a supervisor that runs the routines. | — | [P] ADR 0010 |
-| Transports | HTTP with SSE for clients; a local socket and others later. Each translates a protocol and holds no logic. gRPC is a separate channel: the principal commands a proxy's local system with it. | — | [D] 21, 24; [P] ADR 0010 |
+| Daemon core | What the daemon can do, as an in-process interface, under a supervisor that runs the routines. | — | ADR 0010 |
+| Transports | HTTP with SSE for clients; a local socket and others later. Each translates a protocol and holds no logic. gRPC is a separate channel: the principal commands a proxy's local system with it. | — | [D] 21, 24; ADR 0010 |
 | Authentication | Who may call the API. | `Auth` | [D] 29 |
-| Role | A value (principal or proxy), read from the lease service's view; the daemon core routes by it. It has no logic of its own: the lease, the mandate and the promotion from proxy to principal belong to the lease service, and every write to the state store carries the mandate (fencing). | lease-service client | [D] 55, 56, 60; [P] ADR 0009 |
+| Role | A value (principal or proxy), read from the lease service's view; the daemon core routes by it. It has no logic of its own: the lease, the mandate and the promotion from proxy to principal belong to the lease service, and every write to the state store carries the mandate (fencing). | lease-service client | [D] 55, 56, 60; ADR 0009 |
 | Agents | Free agents and sessions; who opens and who closes. | — | [D] 14, 26, 30, 32 |
 | Context | Assembles each call: stable prefix, core, diary on demand. | — | [D] 18, 40 |
 | Identity | Core; diary search; single, serialized, versioned and transactional writer; evidence gate. | `IdentityStore`, `SecretStorage` | [D] 13, 17, 34, 48; ADR 0005 |
@@ -103,7 +103,7 @@ flowchart LR
 | Approvals | Queue in the runtime state; the action waits, the session can continue. | `Notifier` | [D] 41 |
 | Tools and MCP | Base tools + meta-tools `search_tools` / `call_tool`; execution on the principal or on the target machine's proxy. | MCP client, gRPC to the proxy | [D] 38, 54; ADR 0003 |
 | Capabilities per objective | Profile (`agent.md` from the catalog) declared on opening; an extra request goes to the guardrails. | catalog client | [D] 31, 45, 64 |
-| Events | Sources that wake the free agent (NATS JetStream is one adapter, consumed only by the principal). | `EventSource` | [D] 22; [P] ADR 0009 |
+| Events | Sources that wake the free agent (NATS JetStream is one adapter, consumed only by the principal). | `EventSource` | [D] 22; ADR 0009 |
 | Middleware | Hooks before and after a turn and a tool. | `Hook` | [D] 48 |
 | Observability | Tokens, cache, summarized reasoning, cost ledger. | — | [D] 20, 48 |
 | Model | Only Anthropic in v1. | `ModelProvider` | [D] 42 |
@@ -231,7 +231,7 @@ sequenceDiagram
   Note over P1: when it comes back, it becomes a proxy
 ```
 
-The lease service does not stop with the daemon. It releases the lease at once only when it sees the process die; otherwise the TTL decides, and between machines the lease is the only signal. A principal that cannot renew its lease steps down. Restarting a dead daemon is launchd's job. [P] ADR 0009
+The lease service does not stop with the daemon. It releases the lease at once only when it sees the process die; otherwise the TTL decides, and between machines the lease is the only signal. A principal that cannot renew its lease steps down. Restarting a dead daemon is launchd's job. ADR 0009
 
 The turn restarts without redoing any interrupted tool; the agent decides with what is in the history [D] 66. The proxy that takes over is the first healthy one in a priority list configured by Pedro [D] 67. [D] 55, 57, 59, 60
 
