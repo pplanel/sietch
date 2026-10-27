@@ -49,6 +49,39 @@
         # 3. Base workspace source for dependency caching and workspace-wide checks
         src = craneLib.cleanCargoSource ./.;
 
+        # crane keys the dependency-only build (`cargoArtifacts`) on the cleaned
+        # workspace manifests and Cargo.lock, and `package.version` is one of the
+        # fields it keeps. Every `cog bump` release rewrites the workspace version
+        # in Cargo.toml, crates/my-workspace-hack/Cargo.toml and the eight workspace
+        # entries of Cargo.lock, which would otherwise invalidate the entire
+        # third-party dependency cache and make CI recompile every dependency on
+        # the first run after each release. A third-party artifact's fingerprint
+        # does not depend on our crates' version, so we pin it to 0.0.0 for the
+        # deps build only; the real builds below still use the true version and
+        # reuse these cached dependencies.
+        depsSrc = pkgs.runCommandLocal "sietch-deps-src" {} ''
+          cp -r ${src} $out
+          chmod -R u+w $out
+
+          # Root [workspace.package] version (members inherit via
+          # version.workspace = true) and the hakari crate's literal version.
+          sed -i 's/^version = ".*"/version = "0.0.0"/' \
+            "$out/Cargo.toml" \
+            "$out/crates/my-workspace-hack/Cargo.toml"
+
+          # Zero the version of every workspace member in Cargo.lock: paragraph
+          # mode walks [[package]] blocks, and a member is a block with no
+          # `source` line. External crates keep their real versions, as does the
+          # lockfile's own `version = N` header (it is not a package block).
+          awk 'BEGIN { RS = ""; FS = "\n"; ORS = "\n\n" }
+            {
+              if ($0 ~ /\[\[package\]\]/ && $0 !~ /\nsource = /)
+                gsub(/\nversion = "[^"]*"/, "\nversion = \"0.0.0\"");
+              print
+            }' "$out/Cargo.lock" > "$out/Cargo.lock.tmp"
+          mv "$out/Cargo.lock.tmp" "$out/Cargo.lock"
+        '';
+
         commonArgs = {
           inherit src;
           strictDeps = true;
@@ -66,8 +99,9 @@
           ];
         };
 
-        # 4. Compile all workspace 3rd-party dependencies once
-        cargoArtifacts = craneLib.buildDepsOnly commonArgs;
+        # 4. Compile all workspace 3rd-party dependencies once, from the
+        #    version-normalized source so release bumps don't bust the cache.
+        cargoArtifacts = craneLib.buildDepsOnly (commonArgs // {src = depsSrc;});
 
         # Shared args for individual workspace crates
         individualCrateArgs =
