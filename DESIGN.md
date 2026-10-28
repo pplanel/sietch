@@ -40,7 +40,7 @@ flowchart LR
   CAT[(Catalog: capabilities and agent.md profiles)]
   IS[(Identity storage, encrypted)]
   LS["LeaseD (own executable, outlives the daemon)"]
-  SST[(State store: runtime state)]
+  SST[(Runtime state, in memory, kept through a storage backend)]
   NATS[(NATS JetStream cluster: lease, mandate, state, events)]
   HS[(History storage: local log, ghola, ghola2…)]
   SS[(SecretStorage)]
@@ -84,7 +84,7 @@ flowchart LR
 | Identity storage | Encrypted with the agent's key. | [D] 13, 16; ADR 0002 |
 | History storage | Read and write through traits with adapters; the default is the local log. | [D] 25, 53 |
 | LeaseD | One process per machine, apart from the daemon: outlives it, watches its process and its heartbeat, holds the lease and the mandate, refuses an old mandate, and tells the daemon its role. | ADR 0009 |
-| State store | Persists the runtime state (open sessions, approval queue, scheduled events), each module its part, behind a trait: reads, writes conditional on a version, watch. Every write carries the mandate. | [D] 59, 62; ADR 0009 |
+| Runtime state and storage | The runtime state is an object in memory, written by one writer, each write conditional on a version, read through snapshots (`sietch_state`). It is kept through a storage backend (`sietch_storage`: `DuckDB`, Valkey, NATS), which reconciles it between daemons; the mandate's fencing comes with 14a. | [D] 59, 62; ADR 0009 |
 | NATS cluster | The arbiter the daemons share (3 voters: the VPS and two Macs) and the bus for events. | ADR 0009 |
 | Self evolution | Process separate from sessions (dreaming is out of scope). | [D] 34, 39 |
 

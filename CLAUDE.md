@@ -36,8 +36,12 @@ crates/
 ├── sietch_history/        # HistoryWriter (local JSONL, in-memory)
 ├── sietch_auth/           # Auth (bearer token, in-memory)
 ├── sietch_agents/         # FreeAgent: one query to one agent, streamed, recorded
-├── test_support/          # fixtures shared by the tests of several crates; dev-dependency only
-└── sietch/                # daemon bin + lib: config, served agents, HTTP API (SSE on POST /query), keygen and import
+├── sietch_storage/        # StorageBackend: DuckDB, Valkey, NATS (the only places their clients appear)
+├── sietch_state/          # the runtime state in memory: one writer, versioned writes, snapshots
+├── sietch_transport/      # Transport primitive: HTTP serving the services' endpoints behind auth
+├── sietch_daemon/         # the kernel (Service, Registry as supervisor, health) and the services (Health, Chat), config
+├── test_support/          # fixtures shared by the tests of several crates (LocalServer); dev-dependency only
+└── sietch/                # the CLI binary: runs the daemon, keygen and import
 ```
 
 Crates are added one at a time, each when a ticket meets a real boundary

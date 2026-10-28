@@ -71,13 +71,14 @@ The record of every session of every agent, kept apart from identity and from ru
 _Avoid_: memory, log
 
 **Runtime state**:
-The state of every running service, which the services also use to reach each other. A service enters it when it is registered. Its durable part (open sessions, pending approvals, scheduled events, the mandate) is persisted through the state store and reloaded by the new principal; the rest lives only while the daemon runs. Each daemon writes its own part; the part only the principal operates is fenced by the mandate.
+The state of every running service, which the services also use to reach each other. A service enters it when it is registered. Its durable part (open sessions, pending approvals, scheduled events, the mandate) is persisted through a storage backend and reloaded by the new principal; the rest lives only while the daemon runs. Each daemon writes its own part; the part only the principal operates is fenced by the mandate.
 
 **LeaseD**:
 The executable, one per machine and apart from the daemon, that holds the lease and the mandate: it outlives the daemon, watches its process and its heartbeat, refuses a write with an old mandate, and tells the daemon its role. The daemon reaches it through an IPC API. It is not a service of the daemon.
 
-**State store**:
-What persists the runtime state behind a trait: reads, writes conditional on a version, and watching. It knows nothing about mandates.
+**Storage backend**:
+A place where data is kept (a local database, a key-value server, a NATS cluster). It only connects and disconnects; what a connection offers is that backend's own interface. Reconciling data between daemons, when there is any, is the backend's job.
+_Avoid_: state store (the runtime state is held in memory; a backend is where it, or anything else, is kept)
 
 **Lease**:
 The time-limited right to be principal. The principal keeps it by renewing; when it lapses or is released, another daemon may take it with the next mandate.

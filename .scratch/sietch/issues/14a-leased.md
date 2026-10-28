@@ -8,6 +8,7 @@
 
 **Conventions:** follow the "Working on a ticket" section of `CLAUDE.md` and `CONVENTIONS.md`. A new crate or a new dependency (the NATS client) only with Pedro's ok (skill `add-dependency`; a new crate follows §17). Gate: `just check` green.
 
+- [ ] Moved from 05 (Pedro, 2026-10-27): `Role` (principal, follower) and `Mandate`; the fencing of the part of the runtime state only the principal operates (a write with an old mandate is refused, the rule outside the backends); how Pedro sees each daemon's role and mandate (story 13), not through `/health`.
 - [ ] Spike first: two competing writers against a NATS JetStream server prove that a write made under a lost lease is refused atomically. If it cannot be done, stop and tell Pedro; ADR 0009 is reopened.
 - [ ] LeaseD is a binary of its own; the daemon reaches it over its IPC API.
 - [ ] State store adapter for NATS: conditional write and watch.

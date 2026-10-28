@@ -106,6 +106,9 @@
 
           nativeBuildInputs = with pkgs; [
             pkg-config
+            # Local servers the storage backends' tests run against (no other network).
+            valkey
+            nats-server
           ];
         };
 
@@ -151,6 +154,8 @@
                 (craneLib.fileset.commonCargoSources ./crates/sietch_model)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_observability)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_secrets)
+                (craneLib.fileset.commonCargoSources ./crates/sietch_state)
+                (craneLib.fileset.commonCargoSources ./crates/sietch_storage)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_transport)
                 (craneLib.fileset.commonCargoSources ./crates/test_support)
               ]
@@ -242,6 +247,8 @@
           SIETCH_NIGHTLY_BIN = "${rustNightlyToolchain}/bin";
 
           packages = with pkgs; [
+            valkey
+            nats-server
             sd
             just
             cargo-edit

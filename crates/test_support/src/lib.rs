@@ -1,8 +1,11 @@
 //! Fixtures shared by the tests of several crates (CONVENTIONS §13). Test code only: it is never a
 //! regular dependency, so it reports failures with `anyhow` and the tests unwrap them.
 
+mod server;
+
 use std::sync::Arc;
 
+pub use server::LocalServer;
 use sietch_common::AgentId;
 use sietch_identity::{Identity, Import, InMemoryIdentityStore};
 use sietch_model::ModelId;
