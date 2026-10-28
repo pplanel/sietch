@@ -8,6 +8,7 @@ use std::{
     net::SocketAddr,
     num::NonZeroU64,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use secrecy::SecretString;
@@ -34,6 +35,9 @@ pub struct Config {
     /// The file holding the guardrails base, as JSON rules. Without one, every action is left to
     /// Pedro, which until the approval queue exists means refused.
     pub guardrails: Option<PathBuf>,
+    /// How long a tool call waits for Pedro's approval before it gives up; the approval stays in
+    /// his queue.
+    pub approval_timeout: Duration,
     /// The bearer token clients must present.
     pub api_token: SecretString,
     /// The Anthropic API key.
@@ -82,6 +86,14 @@ struct ConfigFile {
     prices: PriceTable,
     #[serde(default)]
     guardrails: Option<PathBuf>,
+    #[serde(default = "default_approval_timeout_secs")]
+    approval_timeout_secs: u64,
+}
+
+/// Fifteen minutes: long enough to answer from the phone, short enough not to hold a turn
+/// forever.
+const fn default_approval_timeout_secs() -> u64 {
+    15 * 60
 }
 
 impl ConfigFile {
@@ -120,6 +132,7 @@ impl Config {
             model: file.model,
             prices: file.prices,
             guardrails: file.guardrails,
+            approval_timeout: Duration::from_secs(file.approval_timeout_secs),
             api_token,
             anthropic_api_key,
         })

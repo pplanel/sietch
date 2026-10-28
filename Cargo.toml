@@ -38,6 +38,7 @@ publish = false           # Flip to true in crates you distribute to crates.io
 [workspace.dependencies]
 my-workspace-hack = { path = "crates/my-workspace-hack" }
 sietch_agents = { path = "crates/sietch_agents" }
+sietch_approvals = { path = "crates/sietch_approvals" }
 sietch_auth = { path = "crates/sietch_auth" }
 sietch_common = { path = "crates/sietch_common" }
 sietch_context = { path = "crates/sietch_context" }

@@ -1,8 +1,11 @@
 //! The runtime state through its interface: writes go through one writer, conditional on a
 //! version; reads take the current snapshot and can wait for the next.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
-use sietch_state::{Expected, Key, State, StateError};
+use sietch_state::{DuckDbDurable, Expected, InMemoryDurable, Key, State, StateError};
+use sietch_storage::{DuckDb, StorageBackend as _};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Session {
@@ -129,6 +132,99 @@ async fn deleting_an_absent_key_changes_nothing() -> anyhow::Result<()> {
     let state = State::start();
     let before = state.snapshot();
     state.delete(&key("session/none")?, Expected::Any).await?;
-    assert!(std::sync::Arc::ptr_eq(&before, &state.snapshot()));
+    assert!(Arc::ptr_eq(&before, &state.snapshot()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_kept_state_comes_back_after_a_restart() -> anyhow::Result<()> {
+    let kept = Arc::new(InMemoryDurable::default());
+    let state = State::start_kept(kept.clone()).await?;
+    let a = key("queue/a")?;
+    let version = state.put(&a, &session("waits"), Expected::Absent).await?;
+    state
+        .put(&key("queue/b")?, &session("gone"), Expected::Any)
+        .await?;
+    state.delete(&key("queue/b")?, Expected::Any).await?;
+    drop(state);
+
+    let restarted = State::start_kept(kept).await?;
+    assert_eq!(
+        restarted.snapshot().get::<Session>(&a)?,
+        Some((session("waits"), version))
+    );
+    assert_eq!(restarted.snapshot().get::<Session>(&key("queue/b")?)?, None);
+    let next = restarted
+        .put(&a, &session("answered"), Expected::At(version))
+        .await?;
+    assert!(next > version, "versions keep growing after a restart");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_state_is_kept_in_duckdb_across_connections() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let backend = DuckDb::new(dir.path().join("state.duckdb"));
+    let a = key("queue/a")?;
+    {
+        let durable = DuckDbDurable::open(backend.connect().await?).await?;
+        let state = State::start_kept(Arc::new(durable)).await?;
+        state.put(&a, &session("kept"), Expected::Absent).await?;
+    }
+    let durable = DuckDbDurable::open(backend.connect().await?).await?;
+    let state = State::start_kept(Arc::new(durable)).await?;
+    assert_eq!(
+        state.snapshot().get::<Session>(&a)?.map(|(value, _)| value),
+        Some(session("kept"))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn no_version_given_before_a_restart_is_given_again() -> anyhow::Result<()> {
+    let kept = Arc::new(InMemoryDurable::default());
+    let state = State::start_kept(kept.clone()).await?;
+    state
+        .put(&key("queue/a")?, &session("kept"), Expected::Absent)
+        .await?;
+    state
+        .put(&key("queue/b")?, &session("gone"), Expected::Absent)
+        .await?;
+    // The highest version given so far belongs to a key no longer kept.
+    let last = state.delete(&key("queue/b")?, Expected::Any).await?;
+    drop(state);
+
+    let restarted = State::start_kept(kept).await?;
+    let next = restarted
+        .put(&key("queue/c")?, &session("new"), Expected::Absent)
+        .await?;
+
+    assert!(next > last, "a version is never reused");
+    Ok(())
+}
+
+#[tokio::test]
+async fn no_version_given_before_a_restart_is_given_again_in_duckdb() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let backend = DuckDb::new(dir.path().join("state.duckdb"));
+    let last = {
+        let durable = DuckDbDurable::open(backend.connect().await?).await?;
+        let state = State::start_kept(Arc::new(durable)).await?;
+        state
+            .put(&key("queue/a")?, &session("kept"), Expected::Absent)
+            .await?;
+        state
+            .put(&key("queue/b")?, &session("gone"), Expected::Absent)
+            .await?;
+        state.delete(&key("queue/b")?, Expected::Any).await?
+    };
+
+    let durable = DuckDbDurable::open(backend.connect().await?).await?;
+    let restarted = State::start_kept(Arc::new(durable)).await?;
+    let next = restarted
+        .put(&key("queue/c")?, &session("new"), Expected::Absent)
+        .await?;
+
+    assert!(next > last, "a version is never reused");
     Ok(())
 }

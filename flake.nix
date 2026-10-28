@@ -145,6 +145,7 @@
                 ./Cargo.lock
                 (craneLib.fileset.commonCargoSources ./crates/my-workspace-hack)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_agents)
+                (craneLib.fileset.commonCargoSources ./crates/sietch_approvals)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_auth)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_common)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_context)

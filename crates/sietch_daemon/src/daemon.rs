@@ -4,6 +4,7 @@
 use std::{future::Future, sync::Arc};
 
 use sietch_agents::{Diary, FreeAgent};
+use sietch_approvals::{ApprovalError, Approvals, TerminalNotifier};
 use sietch_auth::TokenAuth;
 use sietch_common::SystemClock;
 use sietch_context::Context;
@@ -13,12 +14,14 @@ use sietch_identity::{Identity, LocalIdentityStore};
 use sietch_model::AnthropicModel;
 use sietch_observability::{LedgerError, LocalLedger, Observability};
 use sietch_secrets::KeyFiles;
+use sietch_state::{DuckDbDurable, DurableError, State};
+use sietch_storage::{DuckDb, StorageBackend as _, StorageError};
 use sietch_tools::{LocalMachine, Tools};
 use sietch_transport::Http;
 
 use crate::{
-    ChatService, Config, Directories, HealthService, Registry, RegistryError, Served, ServedError,
-    SupervisionPolicy,
+    ApprovalsService, ChatService, Config, Directories, HealthService, Registry, RegistryError,
+    Served, ServedError, SupervisionPolicy,
 };
 
 /// A sietch daemon, built from its configuration.
@@ -42,6 +45,15 @@ pub enum DaemonError {
     /// The cost ledger could not be opened.
     #[error("could not open the ledger")]
     Ledger(#[from] LedgerError),
+    /// The runtime state's storage could not be opened.
+    #[error("could not open the runtime state's storage")]
+    Storage(#[from] StorageError),
+    /// The runtime state could not be loaded.
+    #[error("could not load the runtime state")]
+    State(#[from] DurableError),
+    /// The approval queue could not be read.
+    #[error("could not read the approval queue")]
+    Approvals(#[from] ApprovalError),
     /// The guardrails base could not be read.
     #[error("could not read the guardrails base {path}")]
     GuardrailsFile {
@@ -89,6 +101,22 @@ impl Daemon {
         tokio::fs::create_dir_all(data_dir)
             .await
             .map_err(DaemonError::DataDir)?;
+        let backend = DuckDb::new(data_dir.join("state.duckdb"));
+        let kept = DuckDbDurable::open(backend.connect().await?).await?;
+        let state = State::start_kept(Arc::new(kept)).await?;
+        let approvals = Approvals::new(
+            state,
+            Arc::new(TerminalNotifier::default()),
+            Arc::new(SystemClock),
+            config.approval_timeout,
+        );
+        let expired = approvals.expire_waiting_actions().await?;
+        if expired > 0 {
+            tracing::info!(
+                expired,
+                "expired the actions that waited for Pedro before the restart"
+            );
+        }
         let identity = local_identity(&config.directories);
         let served = Served::resolve(&identity, None).await?;
         let history = LocalHistory::open(data_dir.join("history.jsonl")).await?;
@@ -108,7 +136,8 @@ impl Daemon {
             Arc::new(SystemClock),
         )
         .with_tools(Tools::new(Arc::new(LocalMachine), guardrails))
-        .with_diary(diary);
+        .with_diary(diary)
+        .with_approvals(approvals.clone());
 
         let mut registry = Registry::new(SupervisionPolicy::default());
         registry.serve(Http::new(
@@ -117,6 +146,7 @@ impl Daemon {
         ));
         registry.register(HealthService::new(registry.health()))?;
         registry.register(ChatService::new(agent, served))?;
+        registry.register(ApprovalsService::new(approvals))?;
         tracing::info!(listen = %config.listen, model = %config.model.id, "sietch daemon running");
         registry.run(shutdown).await;
         tracing::info!("sietch daemon stopped");

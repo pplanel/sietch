@@ -1,0 +1,26 @@
+[package]
+name = "sietch_approvals"
+description = "Approvals: the queue of what waits for Pedro's decision, kept in the runtime state"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+futures = { workspace = true }
+serde = { workspace = true }
+sietch_common = { workspace = true }
+sietch_state = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["sync", "time"] }
+tracing = { workspace = true }
+uuid = { workspace = true }
+my-workspace-hack.workspace = true
+
+[dev-dependencies]
+anyhow = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+
+[lints]
+workspace = true

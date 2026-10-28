@@ -14,6 +14,7 @@ secrecy = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sietch_agents = { workspace = true }
+sietch_approvals = { workspace = true }
 sietch_auth = { workspace = true }
 sietch_common = { workspace = true }
 sietch_context = { workspace = true }
@@ -23,6 +24,8 @@ sietch_identity = { workspace = true }
 sietch_model = { workspace = true }
 sietch_observability = { workspace = true }
 sietch_secrets = { workspace = true }
+sietch_state = { workspace = true }
+sietch_storage = { workspace = true }
 sietch_tools = { workspace = true }
 sietch_transport = { workspace = true }
 thiserror = { workspace = true }
@@ -33,6 +36,7 @@ tracing-subscriber = { workspace = true }
 my-workspace-hack.workspace = true
 
 [dev-dependencies]
+sietch_common = { workspace = true }
 test_support = { workspace = true }
 anyhow = { workspace = true }
 http-body-util = { workspace = true }
