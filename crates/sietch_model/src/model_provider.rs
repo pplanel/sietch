@@ -3,8 +3,6 @@ use std::fmt;
 use futures::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 
-use crate::{Message, NativeTurn, ToolCall, ToolSpec};
-
 /// Any error a provider reports as the cause of a failure.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -18,13 +16,11 @@ pub trait ModelProvider: Send + Sync + fmt::Debug {
     fn stream(&self, request: ModelRequest) -> ModelStream;
 }
 
-/// What one call asks the model: the stable prefix, the tools offered, and the conversation so
-/// far, whose last message is the one to answer.
+/// What one call asks the model.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ModelRequest {
     system: Option<String>,
-    tools: Vec<ToolSpec>,
-    messages: Vec<Message>,
+    prompt: String,
 }
 
 impl ModelRequest {
@@ -33,8 +29,7 @@ impl ModelRequest {
     pub fn new(prompt: impl Into<String>) -> Self {
         Self {
             system: None,
-            tools: Vec::new(),
-            messages: vec![Message::User(prompt.into())],
+            prompt: prompt.into(),
         }
     }
 
@@ -46,48 +41,25 @@ impl ModelRequest {
         self
     }
 
-    /// This call offering `tools`. They come first in the cached prefix, so they never change
-    /// from one call to the next (ADR 0003).
-    #[must_use]
-    pub fn with_tools(mut self, tools: Vec<ToolSpec>) -> Self {
-        self.tools = tools;
-        self
-    }
-
-    /// This call with `message` added at the end of the conversation.
-    #[must_use]
-    pub fn then(mut self, message: Message) -> Self {
-        self.messages.push(message);
-        self
-    }
-
     /// The stable prefix, if the call has one.
     #[must_use]
     pub fn system(&self) -> Option<&str> {
         self.system.as_deref()
     }
 
-    /// The tools offered.
+    /// The user message.
     #[must_use]
-    pub fn tools(&self) -> &[ToolSpec] {
-        &self.tools
-    }
-
-    /// The conversation, oldest first.
-    #[must_use]
-    pub fn messages(&self) -> &[Message] {
-        &self.messages
+    pub fn prompt(&self) -> &str {
+        &self.prompt
     }
 }
 
 impl fmt::Debug for ModelRequest {
-    /// The prefix carries an agent's private identity and the messages can carry the content of
-    /// any file a tool read, so only sizes are shown.
+    /// The stable prefix carries an agent's private identity, so only its size is shown.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ModelRequest")
             .field("system_bytes", &self.system.as_ref().map(String::len))
-            .field("tools", &self.tools.len())
-            .field("messages", &self.messages.len())
+            .field("prompt", &self.prompt)
             .finish()
     }
 }
@@ -99,11 +71,6 @@ pub enum ModelEvent {
     Text(String),
     /// A fragment of the summarized reasoning.
     Reasoning(String),
-    /// A complete call to a tool, which the caller runs and answers in the next call.
-    ToolCall(ToolCall),
-    /// The provider's own encoding of the whole turn, to replay in the next call. Comes just
-    /// before [`Self::Finished`], when the provider has one.
-    Native(NativeTurn),
     /// The reply ended; what the call consumed and reasoned. Always the last event of a reply that
     /// did not fail.
     Finished(CallReport),
@@ -212,13 +179,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_requests_debug_hides_the_prefix_and_the_messages() {
+    fn a_requests_debug_hides_the_private_prefix_but_not_the_prompt() {
         let shown = format!(
             "{:?}",
             ModelRequest::new("Hi").with_system("a very private self")
         );
         assert!(!shown.contains("private"), "{shown}");
-        assert!(!shown.contains("Hi"), "{shown}");
+        assert!(shown.contains("Hi"), "{shown}");
     }
 
     #[test]

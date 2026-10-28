@@ -1,15 +1,11 @@
 //! [`ModelProvider`] over Anthropic's Messages API, through `rig`. The only place `rig` appears.
 
-use std::{collections::VecDeque, fmt};
+use std::fmt;
 
 use futures::{Stream, StreamExt, stream};
 use rig_core::{
-    completion::{CacheRetention, CompletionRequest, CompletionResponse, ToolDefinition},
+    completion::{CacheRetention, CompletionRequest, CompletionResponse},
     driver::Model,
-    message::{
-        self as rig, AssistantContent, AssistantMessage, CallId, ToolFunction, ToolName,
-        ToolResultContent,
-    },
     providers::anthropic::{Anthropic, Messages},
     streaming::{CompletionStream, Item, StreamEvent},
 };
@@ -17,8 +13,7 @@ use secrecy::{ExposeSecret, SecretString};
 use serde_json::json;
 
 use crate::{
-    CallReport, Message, ModelError, ModelEvent, ModelId, ModelProvider, ModelRequest, ModelStream,
-    NativeTurn, ToolCall, Usage,
+    CallReport, ModelError, ModelEvent, ModelId, ModelProvider, ModelRequest, ModelStream, Usage,
 };
 
 /// An Anthropic model, called with adaptive thinking whose reasoning comes back summarized.
@@ -54,15 +49,13 @@ impl fmt::Debug for AnthropicModel {
 
 impl ModelProvider for AnthropicModel {
     fn stream(&self, request: ModelRequest) -> ModelStream {
-        let completion = match completion_of(&request) {
-            Ok(completion) => completion
-                .additional_params(
-                    json!({"thinking": {"type": "adaptive", "display": "summarized"}}),
-                )
-                .cache(CacheRetention::Short)
-                .max_tokens(self.max_tokens),
-            Err(error) => return stream::iter([Err(error)]).boxed(),
-        };
+        let mut completion = CompletionRequest::new(request.prompt())
+            .additional_params(json!({"thinking": {"type": "adaptive", "display": "summarized"}}))
+            .cache(CacheRetention::Short)
+            .max_tokens(self.max_tokens);
+        if let Some(system) = request.system() {
+            completion = completion.preamble(system);
+        }
         match self.model.stream(completion) {
             Ok(streamed) => relay(streamed, self.id.clone()).boxed(),
             Err(error) => stream::iter([Err(ModelError::Open(Box::new(error)))]).boxed(),
@@ -70,159 +63,45 @@ impl ModelProvider for AnthropicModel {
     }
 }
 
-/// `request` as rig's: the system prompt, the tools, and the conversation, whose last message is
-/// the prompt.
-fn completion_of(request: &ModelRequest) -> Result<CompletionRequest, ModelError> {
-    let mut messages = request
-        .messages()
-        .iter()
-        .map(message_of)
-        .collect::<Result<Vec<_>, _>>()?;
-    let prompt = messages
-        .pop()
-        .ok_or_else(|| ModelError::Open("a call needs at least one message".into()))?;
-    let tools = request
-        .tools()
-        .iter()
-        .map(|tool| {
-            let schema = serde_json::from_str(&tool.input_schema)
-                .map_err(|error| ModelError::Open(Box::new(error)))?;
-            Ok(ToolDefinition::new(
-                tool_name(&tool.name)?,
-                tool.description.clone(),
-                schema,
-            ))
-        })
-        .collect::<Result<Vec<_>, ModelError>>()?;
-    let mut completion = CompletionRequest::new(prompt).messages(messages);
-    if !tools.is_empty() {
-        completion = completion.tools(tools);
-    }
-    if let Some(system) = request.system() {
-        completion = completion.preamble(system);
-    }
-    Ok(completion)
-}
-
-/// One of our messages as rig's. An assistant turn the provider encoded is replayed as it was,
-/// so its signed reasoning goes back intact.
-fn message_of(message: &Message) -> Result<rig::Message, ModelError> {
-    match message {
-        Message::User(text) => Ok(rig::Message::user(text)),
-        Message::Assistant(turn) => {
-            if let Some(native) = &turn.native {
-                return serde_json::from_str(&native.0)
-                    .map_err(|error| ModelError::Open(Box::new(error)));
-            }
-            let mut content = Vec::new();
-            if !turn.text.is_empty() {
-                content.push(AssistantContent::text(&turn.text));
-            }
-            for call in &turn.tool_calls {
-                // The input is what the model sent; one that is not JSON cannot be replayed.
-                let arguments = serde_json::from_str(&call.input)
-                    .map_err(|error| ModelError::Open(Box::new(error)))?;
-                content.push(AssistantContent::ToolCall(rig::ToolCall::from_wire(
-                    &call.id,
-                    ToolFunction::new(tool_name(&call.name)?, arguments),
-                )));
-            }
-            Ok(rig::Message::Assistant(AssistantMessage::new(content)))
-        }
-        Message::ToolResults(results) => results
-            .iter()
-            .map(|result| {
-                Ok(rig::ToolResult {
-                    call: CallId::from_wire(&result.call_id),
-                    name: tool_name(&result.name)?,
-                    content: vec![ToolResultContent::text(&result.content)],
-                    is_error: result.is_error,
-                })
-            })
-            .collect::<Result<Vec<_>, ModelError>>()
-            .map(rig::Message::tool_results),
-    }
-}
-
-fn tool_name(name: &str) -> Result<ToolName, ModelError> {
-    ToolName::new(name).map_err(|error| ModelError::Open(Box::new(error)))
-}
-
-/// `streamed` as our events: text, reasoning and tool calls as they come, then the turn as the
-/// provider encoded it and the report folded from its end. A failure ends the stream.
+/// `streamed` as our events: its text and reasoning fragments, then the report folded from its
+/// end. A failure ends the stream.
 fn relay(
     streamed: CompletionStream,
     id: ModelId,
 ) -> impl Stream<Item = Result<ModelEvent, ModelError>> {
-    enum Relay {
-        Streaming(Box<CompletionStream>),
-        Ending(VecDeque<Result<ModelEvent, ModelError>>),
-    }
-    stream::unfold(Relay::Streaming(Box::new(streamed)), move |state| {
+    stream::unfold(Some(streamed), move |state| {
         let id = id.clone();
         async move {
-            match state {
-                Relay::Ending(mut rest) => rest.pop_front().map(|item| (item, Relay::Ending(rest))),
-                Relay::Streaming(mut streamed) => loop {
-                    match streamed.next().await {
-                        Some(Ok(item)) => {
-                            if let Some(event) = event_of(item) {
-                                return Some((Ok(event), Relay::Streaming(streamed)));
-                            }
-                        }
-                        Some(Err(error)) => {
-                            return Some((
-                                Err(ModelError::Reply(Box::new(error))),
-                                Relay::Ending(VecDeque::new()),
-                            ));
-                        }
-                        None => {
-                            let mut rest = ending(streamed.finish().await, id);
-                            let first = rest.pop_front()?;
-                            return Some((first, Relay::Ending(rest)));
+            let mut streamed = state?;
+            loop {
+                match streamed.next().await {
+                    Some(Ok(item)) => {
+                        if let Some(event) = event_of(item) {
+                            return Some((Ok(event), Some(streamed)));
                         }
                     }
-                },
+                    Some(Err(error)) => {
+                        return Some((Err(ModelError::Reply(Box::new(error))), None));
+                    }
+                    None => {
+                        let report = streamed
+                            .finish()
+                            .await
+                            .map_err(|error| ModelError::Reply(Box::new(error)))
+                            .and_then(|response| report_of(&response, id));
+                        return Some((report.map(ModelEvent::Finished), None));
+                    }
+                }
             }
         }
     })
 }
 
-/// The last events of a reply: the provider's encoding of the turn, when there is one, then the
-/// report; or the failure.
-fn ending(
-    finished: Result<CompletionResponse, rig_core::ProviderError>,
-    id: ModelId,
-) -> VecDeque<Result<ModelEvent, ModelError>> {
-    let response = match finished {
-        Ok(response) => response,
-        Err(error) => return VecDeque::from([Err(ModelError::Reply(Box::new(error)))]),
-    };
-    let mut events = VecDeque::new();
-    if let Some(message) = response.message() {
-        match serde_json::to_string(&message) {
-            Ok(native) => events.push_back(Ok(ModelEvent::Native(NativeTurn(native)))),
-            // The turn is then rebuilt from its text and calls on the next call; the report
-            // still goes out, so the call is recorded.
-            Err(error) => {
-                tracing::warn!(%error, "could not encode the provider's turn; it will be rebuilt");
-            }
-        }
-    }
-    events.push_back(report_of(&response, id).map(ModelEvent::Finished));
-    events
-}
-
-/// The event a rig stream item carries for us, if any: text and reasoning fragments, and complete
-/// tool calls.
+/// The event a rig stream item carries for us, if any: only text and reasoning fragments.
 fn event_of(item: Item<StreamEvent>) -> Option<ModelEvent> {
     match item {
         Item::Event(StreamEvent::Text { text, .. }) => Some(ModelEvent::Text(text)),
         Item::Event(StreamEvent::Reasoning { text, .. }) => Some(ModelEvent::Reasoning(text)),
-        Item::Event(StreamEvent::End {
-            content: AssistantContent::ToolCall(call),
-            ..
-        }) => Some(ModelEvent::ToolCall(tool_call_of(&call))),
         Item::Event(_) => None,
         Item::Unknown(payload) => {
             tracing::debug!(
@@ -231,20 +110,6 @@ fn event_of(item: Item<StreamEvent>) -> Option<ModelEvent> {
             );
             None
         }
-    }
-}
-
-/// A complete rig tool call as ours: arguments that were not a JSON object are passed on as the
-/// model sent them, for the tool to refuse.
-fn tool_call_of(call: &rig::ToolCall) -> ToolCall {
-    let input =
-        call.function.invalid_arguments.clone().unwrap_or_else(|| {
-            serde_json::Value::Object(call.function.arguments.clone()).to_string()
-        });
-    ToolCall {
-        id: call.id.wire().into_owned(),
-        name: call.function.name.as_str().to_owned(),
-        input,
     }
 }
 
@@ -358,48 +223,5 @@ mod tests {
             )),
             None
         );
-    }
-
-    #[test]
-    fn a_native_turn_is_replayed_as_the_provider_encoded_it() {
-        let original = rig::Message::assistant("thinking, then text");
-        let turn = crate::AssistantTurn {
-            text: "ignored when native".into(),
-            tool_calls: Vec::new(),
-            native: Some(NativeTurn(serde_json::to_string(&original).unwrap())),
-        };
-        assert_eq!(message_of(&Message::Assistant(turn)).unwrap(), original);
-    }
-
-    #[test]
-    fn tool_results_answer_their_calls_by_id() {
-        let results = Message::ToolResults(vec![crate::ToolResult {
-            call_id: "toolu_1".into(),
-            name: "read".into(),
-            content: "refused".into(),
-            is_error: true,
-        }]);
-        let message = message_of(&results).unwrap();
-        assert!(
-            matches!(
-                &message,
-                rig::Message::User { content } if matches!(
-                    content.as_slice(),
-                    [rig::UserContent::ToolResult(result)]
-                        if result.call.wire() == "toolu_1" && result.is_error
-                )
-            ),
-            "{message:?}"
-        );
-    }
-
-    #[test]
-    fn a_tool_with_an_invalid_schema_does_not_open_the_call() {
-        let request = ModelRequest::new("hi").with_tools(vec![crate::ToolSpec {
-            name: "read".into(),
-            description: "read a file".into(),
-            input_schema: "not json".into(),
-        }]);
-        assert!(matches!(completion_of(&request), Err(ModelError::Open(_))));
     }
 }

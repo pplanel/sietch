@@ -3544,18 +3544,13 @@ dependencies = [
 name = "sietch_agents"
 version = "0.4.0"
 dependencies = [
- "anyhow",
  "futures",
  "my-workspace-hack",
- "serde_json",
  "sietch_common",
  "sietch_context",
- "sietch_guardrails",
  "sietch_history",
  "sietch_model",
  "sietch_observability",
- "sietch_tools",
- "tempfile",
  "test_support",
  "thiserror 2.0.21",
  "tokio",
@@ -3612,13 +3607,11 @@ dependencies = [
  "sietch_auth",
  "sietch_common",
  "sietch_context",
- "sietch_guardrails",
  "sietch_history",
  "sietch_identity",
  "sietch_model",
  "sietch_observability",
  "sietch_secrets",
- "sietch_tools",
  "sietch_transport",
  "test_support",
  "thiserror 2.0.21",
@@ -3627,17 +3620,6 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
-]
-
-[[package]]
-name = "sietch_guardrails"
-version = "0.4.0"
-dependencies = [
- "anyhow",
- "my-workspace-hack",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -3738,23 +3720,6 @@ dependencies = [
  "test_support",
  "thiserror 2.0.21",
  "tokio",
-]
-
-[[package]]
-name = "sietch_tools"
-version = "0.4.0"
-dependencies = [
- "anyhow",
- "futures",
- "my-workspace-hack",
- "serde",
- "serde_json",
- "sietch_guardrails",
- "sietch_model",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
 ]
 
 [[package]]

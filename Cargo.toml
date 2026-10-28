@@ -42,7 +42,6 @@ sietch_auth = { path = "crates/sietch_auth" }
 sietch_common = { path = "crates/sietch_common" }
 sietch_context = { path = "crates/sietch_context" }
 sietch_daemon = { path = "crates/sietch_daemon" }
-sietch_guardrails = { path = "crates/sietch_guardrails" }
 sietch_history = { path = "crates/sietch_history" }
 sietch_identity = { path = "crates/sietch_identity" }
 sietch_model = { path = "crates/sietch_model" }
@@ -50,7 +49,6 @@ sietch_observability = { path = "crates/sietch_observability" }
 sietch_secrets = { path = "crates/sietch_secrets" }
 sietch_state = { path = "crates/sietch_state" }
 sietch_storage = { path = "crates/sietch_storage" }
-sietch_tools = { path = "crates/sietch_tools" }
 sietch_transport = { path = "crates/sietch_transport" }
 test_support = { path = "crates/test_support" }
 

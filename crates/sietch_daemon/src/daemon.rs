@@ -7,13 +7,11 @@ use sietch_agents::FreeAgent;
 use sietch_auth::TokenAuth;
 use sietch_common::SystemClock;
 use sietch_context::Context;
-use sietch_guardrails::{Guardrails, GuardrailsError};
 use sietch_history::{HistoryError, LocalHistory};
 use sietch_identity::{Identity, LocalIdentityStore};
 use sietch_model::AnthropicModel;
 use sietch_observability::{LedgerError, LocalLedger, Observability};
 use sietch_secrets::KeyFiles;
-use sietch_tools::{LocalMachine, Tools};
 use sietch_transport::Http;
 
 use crate::{
@@ -42,18 +40,6 @@ pub enum DaemonError {
     /// The cost ledger could not be opened.
     #[error("could not open the ledger")]
     Ledger(#[from] LedgerError),
-    /// The guardrails base could not be read.
-    #[error("could not read the guardrails base {path}")]
-    GuardrailsFile {
-        /// The file.
-        path: std::path::PathBuf,
-        /// The cause.
-        #[source]
-        source: std::io::Error,
-    },
-    /// The guardrails base is not valid.
-    #[error("invalid guardrails base")]
-    Guardrails(#[from] GuardrailsError),
     /// A service needs a transport the daemon does not serve.
     #[error("could not register a service")]
     Registry(#[from] RegistryError),
@@ -98,15 +84,13 @@ impl Daemon {
             config.model.id.clone(),
             config.model.max_tokens.get(),
         );
-        let guardrails = guardrails(config.guardrails.as_deref()).await?;
         let agent = FreeAgent::new(
             Context::new(identity),
             Arc::new(model),
             Arc::new(history),
             Observability::new(config.prices, Arc::new(ledger)),
             Arc::new(SystemClock),
-        )
-        .with_tools(Tools::new(Arc::new(LocalMachine), guardrails));
+        );
 
         let mut registry = Registry::new(SupervisionPolicy::default());
         registry.serve(Http::new(
@@ -120,21 +104,4 @@ impl Daemon {
         tracing::info!("sietch daemon stopped");
         Ok(())
     }
-}
-
-/// The guardrails base in the file at `path`; without one, an empty base, which leaves every
-/// action to Pedro.
-async fn guardrails(path: Option<&std::path::Path>) -> Result<Guardrails, DaemonError> {
-    let Some(path) = path else {
-        tracing::warn!("no guardrails base configured: every tool call is refused");
-        return Ok(Guardrails::default());
-    };
-    let base =
-        tokio::fs::read_to_string(path)
-            .await
-            .map_err(|source| DaemonError::GuardrailsFile {
-                path: path.to_owned(),
-                source,
-            })?;
-    Ok(Guardrails::from_json(&base)?)
 }
