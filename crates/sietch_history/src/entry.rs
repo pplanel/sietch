@@ -28,6 +28,17 @@ pub enum HistoryEvent {
         /// The whole answer.
         text: String,
     },
+    /// The agent used a tool, or was refused one.
+    UsedTool {
+        /// The tool.
+        name: String,
+        /// Its input, as the model sent it.
+        input: String,
+        /// What it returned, or why it did not run.
+        outcome: String,
+        /// Whether it failed or was refused.
+        is_error: bool,
+    },
     /// The answer broke off.
     Failed {
         /// What was answered before it broke off.

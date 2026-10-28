@@ -55,6 +55,8 @@ impl Context {
 
 #[cfg(test)]
 mod tests {
+    use sietch_model::Message;
+
     use super::*;
 
     async fn context() -> Context {
@@ -87,7 +89,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(second.prompt(), "second question");
+        assert_eq!(second.messages(), [Message::User("second question".into())]);
         assert_eq!(second.system(), first.system());
         assert!(!second.system().unwrap().contains("first question"));
     }
@@ -99,10 +101,9 @@ mod tests {
         let duncan = context.assemble(AgentId::Duncan, "Hi").await.unwrap();
 
         assert_eq!(duncan.system(), Some("I am Duncan."));
-        assert_eq!(duncan.prompt(), "Hi");
+        assert_eq!(duncan.messages(), [Message::User("Hi".into())]);
         for private in ["Liet", "private moment"] {
             assert!(!duncan.system().unwrap().contains(private));
-            assert!(!duncan.prompt().contains(private));
         }
     }
 
