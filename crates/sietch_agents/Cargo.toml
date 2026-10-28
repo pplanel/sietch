@@ -1,6 +1,6 @@
 [package]
 name = "sietch_agents"
-description = "Agents of the sietch: the free agent answering queries"
+description = "Agents of the sietch: the free agent answering queries, and sessions with an objective"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,15 +19,16 @@ sietch_history = { workspace = true }
 sietch_identity = { workspace = true }
 sietch_model = { workspace = true }
 sietch_observability = { workspace = true }
+sietch_state = { workspace = true }
 sietch_tools = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt", "sync"] }
 tracing = { workspace = true }
+uuid = { workspace = true }
 my-workspace-hack.workspace = true
 
 [dev-dependencies]
 anyhow = { workspace = true }
-sietch_state = { workspace = true }
 tempfile = { workspace = true }
 test_support = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt"] }

@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 /// A tool offered to the model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolSpec {
@@ -14,7 +16,7 @@ pub struct ToolSpec {
 }
 
 /// A call the model made to a tool.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolCall {
     /// The id the result must answer.
     pub id: String,
@@ -25,7 +27,7 @@ pub struct ToolCall {
 }
 
 /// What a tool call gave back, told to the model.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolResult {
     /// The id of the call it answers.
     pub call_id: String,
@@ -39,7 +41,8 @@ pub struct ToolResult {
 
 /// The provider's own encoding of an assistant turn, replayed as is on the next call so nothing
 /// the provider needs back (such as signed reasoning) is lost. Opaque to everyone else.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct NativeTurn(pub(crate) String);
 
 impl fmt::Debug for NativeTurn {
@@ -49,7 +52,7 @@ impl fmt::Debug for NativeTurn {
 }
 
 /// What the model said in one turn.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct AssistantTurn {
     /// Its text.
     pub text: String,
@@ -60,7 +63,8 @@ pub struct AssistantTurn {
 }
 
 /// One message of the conversation sent to the model.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "role", content = "content", rename_all = "snake_case")]
 pub enum Message {
     /// What the user said.
     User(String),

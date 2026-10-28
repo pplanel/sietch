@@ -38,6 +38,16 @@ impl ModelRequest {
         }
     }
 
+    /// A call whose conversation is `messages`, the last of which is the one to answer.
+    #[must_use]
+    pub const fn from_messages(messages: Vec<Message>) -> Self {
+        Self {
+            system: None,
+            tools: Vec::new(),
+            messages,
+        }
+    }
+
     /// This call with `system` as its stable prefix: the instructions that come before the
     /// conversation and that the provider can cache across calls.
     #[must_use]

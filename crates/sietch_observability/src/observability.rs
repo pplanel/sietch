@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use sietch_common::{AgentId, QueryId, Timestamp};
+use sietch_common::{AgentId, QueryId, SessionId, Timestamp};
 use sietch_model::{CallReport, ModelId, Usage};
 
 use crate::{Cost, Ledger, LedgerError, PriceTable};
@@ -13,6 +13,9 @@ pub struct CallRecord {
     pub query: QueryId,
     /// The agent that answered it.
     pub agent: AgentId,
+    /// The session the query was a turn of, if it was one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionId>,
     /// When the call ended.
     pub at: Timestamp,
     /// The model that answered.
@@ -39,8 +42,8 @@ impl Observability {
         Self { prices, ledger }
     }
 
-    /// Price the call `report` describes, made for `query` and ended `at`, and append it to the
-    /// ledger. Returns what was recorded.
+    /// Price the call `report` describes, made for `query` (a turn of `session`, if any) and
+    /// ended `at`, and append it to the ledger. Returns what was recorded.
     ///
     /// # Errors
     /// [`ObservabilityError`] when the model has no price, the cost overflows, or the ledger
@@ -49,6 +52,7 @@ impl Observability {
         &self,
         agent: AgentId,
         query: QueryId,
+        session: Option<SessionId>,
         at: Timestamp,
         report: CallReport,
     ) -> Result<CallRecord, ObservabilityError> {
@@ -61,6 +65,7 @@ impl Observability {
         let record = CallRecord {
             query,
             agent,
+            session,
             at,
             model: report.model,
             usage: report.usage,
@@ -129,7 +134,7 @@ mod tests {
         let at = Timestamp::from_unix_millis(42);
 
         let record = observability
-            .record(AgentId::Liet, query, at, report(model()))
+            .record(AgentId::Liet, query, None, at, report(model()))
             .await
             .unwrap();
 
@@ -152,6 +157,7 @@ mod tests {
             .record(
                 AgentId::Liet,
                 QueryId::random(),
+                None,
                 Timestamp::from_unix_millis(0),
                 report(other),
             )

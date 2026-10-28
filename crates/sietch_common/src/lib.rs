@@ -4,8 +4,10 @@ mod agent_id;
 mod clock;
 mod error_chain;
 mod query_id;
+mod session_id;
 
 pub use agent_id::{AgentId, UnknownAgent};
 pub use clock::{Clock, FixedClock, SystemClock, Timestamp};
 pub use error_chain::error_chain;
 pub use query_id::QueryId;
+pub use session_id::{NotASessionId, SessionId};

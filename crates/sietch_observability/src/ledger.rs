@@ -123,6 +123,7 @@ mod tests {
         CallRecord {
             query: QueryId::random(),
             agent: AgentId::Thufir,
+            session: None,
             at: Timestamp::from_unix_millis(7),
             model: ModelId::parse("m").unwrap(),
             usage: Usage {
