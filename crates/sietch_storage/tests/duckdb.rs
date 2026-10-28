@@ -94,3 +94,46 @@ async fn a_path_that_cannot_be_opened_does_not_connect() {
         })
     ));
 }
+
+#[tokio::test]
+async fn statements_run_together_are_all_undone_when_one_fails() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let backend = DuckDb::new(dir.path().join("state.duckdb"));
+    let db = backend.connect().await?;
+    db.execute("CREATE TABLE kept (id INTEGER PRIMARY KEY)", vec![])
+        .await?;
+    db.execute("INSERT INTO kept VALUES (?)", vec![SqlValue::Integer(1)])
+        .await?;
+
+    let result = db
+        .execute_all(vec![
+            (
+                "INSERT INTO kept VALUES (?)".to_owned(),
+                vec![SqlValue::Integer(2)],
+            ),
+            (
+                "INSERT INTO kept VALUES (?)".to_owned(),
+                vec![SqlValue::Integer(1)],
+            ),
+        ])
+        .await;
+
+    assert!(
+        matches!(
+            result,
+            Err(StorageError::Operation {
+                backend: "duckdb",
+                ..
+            })
+        ),
+        "{result:?}"
+    );
+    let rows = db.query("SELECT id FROM kept ORDER BY id", vec![]).await?;
+    assert_eq!(
+        rows,
+        [vec![SqlValue::Integer(1)]],
+        "the first insert is undone"
+    );
+    backend.disconnect(db).await?;
+    Ok(())
+}

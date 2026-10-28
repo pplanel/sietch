@@ -35,7 +35,10 @@ crates/
 ├── sietch_observability/  # Ledger (local JSONL, in-memory), CallRecord, pricing from config
 ├── sietch_history/        # HistoryWriter (local JSONL, in-memory)
 ├── sietch_auth/           # Auth (bearer token, in-memory)
-├── sietch_agents/         # FreeAgent: one query to one agent, streamed, recorded
+├── sietch_guardrails/     # Guardrails: rules (base + project rules), the replica each daemon decides from
+├── sietch_tools/          # the base tools over LocalSystem (local machine, in-memory)
+├── sietch_approvals/      # the approval queue in the runtime state; Notifier (terminal, in-memory)
+├── sietch_agents/         # FreeAgent: tools, hooks, diary; one query to one agent, streamed, recorded
 ├── sietch_storage/        # StorageBackend: DuckDB, Valkey, NATS (the only places their clients appear)
 ├── sietch_state/          # the runtime state in memory: one writer, versioned writes, snapshots
 ├── sietch_transport/      # Transport primitive: HTTP serving the services' endpoints behind auth

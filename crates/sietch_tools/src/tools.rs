@@ -9,7 +9,7 @@ use std::{
 
 use serde::Deserialize;
 use serde_json::json;
-use sietch_guardrails::{Action, Decision, Guardrails};
+use sietch_guardrails::{Action, Decision, Replica};
 use sietch_model::{ToolCall, ToolResult, ToolSpec};
 
 use crate::LocalSystem;
@@ -23,11 +23,41 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
 /// The longest a call may ask a command to run.
 const MAX_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// A call read and resolved, ready to be judged and run on the same path.
+pub struct Prepared {
+    call: Call,
+    id: String,
+    name: String,
+}
+
+impl std::fmt::Debug for Prepared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Prepared")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The result of call `id` to tool `name`, cut to size.
+fn result(id: String, name: String, outcome: Result<String, String>) -> ToolResult {
+    let (content, is_error) = match outcome {
+        Ok(content) => (content, false),
+        Err(content) => (content, true),
+    };
+    ToolResult {
+        call_id: id,
+        name,
+        content: truncate(content),
+        is_error,
+    }
+}
+
 /// The base tools, acting on one machine's local system.
 #[derive(Debug, Clone)]
 pub struct Tools {
     system: Arc<dyn LocalSystem>,
-    guardrails: Guardrails,
+    guardrails: Replica,
 }
 
 /// Why a tool call cannot run.
@@ -153,10 +183,13 @@ impl Call {
 }
 
 impl Tools {
-    /// The base tools acting on `system`, judged by `guardrails`.
+    /// The base tools acting on `system`, judged by `guardrails` as they are at each call.
     #[must_use]
-    pub fn new(system: Arc<dyn LocalSystem>, guardrails: Guardrails) -> Self {
-        Self { system, guardrails }
+    pub fn new(system: Arc<dyn LocalSystem>, guardrails: impl Into<Replica>) -> Self {
+        Self {
+            system,
+            guardrails: guardrails.into(),
+        }
     }
 
     /// The base tools as offered to the model, always the same list in the same order.
@@ -230,47 +263,51 @@ impl Tools {
     /// followed. A call that cannot be read or resolved is refused.
     pub async fn judge(&self, call: &ToolCall) -> Decision {
         match self.prepare(call).await {
-            Ok(prepared) => self.guardrails.decide(&prepared.action()),
+            Ok(prepared) => self.judge_prepared(&prepared),
             Err(error) => Decision::Deny(error.to_string()),
         }
     }
 
-    /// What `call` would do, for Pedro to approve: the tool and where it acts (for `shell`, the
-    /// command and its directory), never a file's content.
-    pub async fn describe(&self, call: &ToolCall) -> String {
-        match self.prepare(call).await {
-            Ok(prepared) => match prepared.action() {
-                Action::Run { command, cwd } => {
-                    format!("shell `{command}` in {}", cwd.display())
-                }
-                action => format!("{} {}", call.name, action.path().display()),
-            },
-            Err(error) => format!("{} (unreadable: {error})", call.name),
+    /// What the guardrails say about `prepared`.
+    #[must_use]
+    pub fn judge_prepared(&self, prepared: &Prepared) -> Decision {
+        self.guardrails.current().decide(&prepared.call.action())
+    }
+
+    /// What `prepared` would do, for Pedro to approve: the tool and where it acts (for `shell`,
+    /// the command and its directory), never a file's content.
+    #[must_use]
+    pub fn describe(prepared: &Prepared) -> String {
+        match prepared.call.action() {
+            Action::Run { command, cwd } => format!("shell `{command}` in {}", cwd.display()),
+            action => format!("{} {}", prepared.name, action.path().display()),
         }
     }
 
     /// Run `call` on the path it really lands on and say how it went. A call that cannot run, or
     /// that fails, comes back as an error result for the model to read; nothing here fails the
-    /// turn. It does not judge the call: the agent runs only what [`Self::judge`] allowed.
+    /// turn. It does not judge the call: the agent judges a [`Prepared`] call and runs that one.
     pub async fn run(&self, call: &ToolCall) -> ToolResult {
-        let outcome = match self.prepare(call).await {
-            Ok(prepared) => self.execute(prepared).await,
-            Err(error) => Err(error.to_string()),
-        };
-        let (content, is_error) = match outcome {
-            Ok(content) => (content, false),
-            Err(content) => (content, true),
-        };
-        ToolResult {
-            call_id: call.id.clone(),
-            name: call.name.clone(),
-            content: truncate(content),
-            is_error,
+        match self.prepare(call).await {
+            Ok(prepared) => self.run_prepared(prepared).await,
+            Err(error) => result(call.id.clone(), call.name.clone(), Err(error.to_string())),
         }
     }
 
-    /// `call` read as its tool's input, with its path resolved to where it really lands.
-    async fn prepare(&self, call: &ToolCall) -> Result<Call, ToolError> {
+    /// Run `prepared`, on the very path it was judged on.
+    pub async fn run_prepared(&self, prepared: Prepared) -> ToolResult {
+        let Prepared { call, id, name } = prepared;
+        let outcome = self.execute(call).await;
+        result(id, name, outcome)
+    }
+
+    /// `call` read as its tool's input, with its path resolved to where it really lands: what
+    /// the guardrails judge, Pedro approves and the tool runs.
+    ///
+    /// # Errors
+    /// [`ToolError`] when the call names no base tool, its input does not fit, a path is not
+    /// absolute, or it cannot be resolved.
+    pub async fn prepare(&self, call: &ToolCall) -> Result<Prepared, ToolError> {
         let mut parsed = parse(call)?;
         let path = parsed.path_mut();
         *path = self
@@ -281,7 +318,11 @@ impl Tools {
                 path: path.clone(),
                 source,
             })?;
-        Ok(parsed)
+        Ok(Prepared {
+            call: parsed,
+            id: call.id.clone(),
+            name: call.name.clone(),
+        })
     }
 
     async fn execute(&self, call: Call) -> Result<String, String> {

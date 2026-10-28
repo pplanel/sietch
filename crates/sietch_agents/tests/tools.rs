@@ -1,9 +1,17 @@
 //! The free agent with the base tools and the guardrails hook, through its interface: a scripted
 //! model calls tools, the guardrails judge each call, and the results go back to the model.
 
-use std::{path::Path, sync::Arc};
+use std::{
+    io,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 
-use futures::TryStreamExt as _;
+use futures::{TryStreamExt as _, future::BoxFuture};
 use serde_json::json;
 use sietch_agents::{AnswerEvent, FreeAgent, Hook, Query, ToolOutcome, Verdict};
 use sietch_common::{AgentId, FixedClock, Timestamp};
@@ -12,7 +20,9 @@ use sietch_guardrails::Guardrails;
 use sietch_history::{HistoryEvent, InMemoryHistory};
 use sietch_model::{CallReport, Message, ModelEvent, ScriptedModel, ToolCall, ToolResult, Usage};
 use sietch_observability::{InMemoryLedger, Observability};
-use sietch_tools::{LocalMachine, Tools};
+use sietch_tools::{
+    CommandOutput, DirEntry, InMemorySystem, LocalMachine, LocalSystem, SearchMatch, Tools,
+};
 
 struct World {
     model: Arc<ScriptedModel>,
@@ -223,25 +233,17 @@ impl Recording {
 }
 
 impl Hook for Recording {
-    fn before_turn(&self, _agent: AgentId) -> futures::future::BoxFuture<'_, ()> {
+    fn before_turn(&self, _agent: AgentId) -> BoxFuture<'_, ()> {
         self.push("before turn".into());
         Box::pin(async {})
     }
 
-    fn after_turn<'a>(
-        &'a self,
-        _agent: AgentId,
-        _report: &'a CallReport,
-    ) -> futures::future::BoxFuture<'a, ()> {
+    fn after_turn<'a>(&'a self, _agent: AgentId, _report: &'a CallReport) -> BoxFuture<'a, ()> {
         self.push("after turn".into());
         Box::pin(async {})
     }
 
-    fn before_tool<'a>(
-        &'a self,
-        _agent: AgentId,
-        call: &'a ToolCall,
-    ) -> futures::future::BoxFuture<'a, Verdict> {
+    fn before_tool<'a>(&'a self, _agent: AgentId, call: &'a ToolCall) -> BoxFuture<'a, Verdict> {
         self.push(format!("before {}", call.name));
         Box::pin(async move { Verdict::Proceed })
     }
@@ -251,7 +253,7 @@ impl Hook for Recording {
         _agent: AgentId,
         call: &'a ToolCall,
         result: &'a ToolResult,
-    ) -> futures::future::BoxFuture<'a, ()> {
+    ) -> BoxFuture<'a, ()> {
         self.push(format!("after {} error={}", call.name, result.is_error));
         Box::pin(async {})
     }
@@ -313,7 +315,7 @@ async fn an_action_left_to_pedro_waits_for_his_yes_then_runs() -> anyhow::Result
         State::start(),
         notifier.clone(),
         Arc::new(FixedClock::at(Timestamp::from_unix_millis(0))),
-        std::time::Duration::from_secs(60),
+        Duration::from_secs(60),
     );
     world.agent = world.agent.with_approvals(approvals.clone());
 
@@ -393,5 +395,93 @@ async fn the_calls_of_one_turn_run_in_order() -> anyhow::Result<()> {
         anyhow::bail!("the second call should end with the tool results");
     };
     assert_eq!(results[1].content, "1\tfirst");
+    Ok(())
+}
+
+/// A machine whose paths move: the first path resolved lands in `first`, every later one in
+/// `then`, as a symlink swapped between a check and a use would.
+#[derive(Debug)]
+struct Moving {
+    files: InMemorySystem,
+    resolved: AtomicUsize,
+    first: PathBuf,
+    then: PathBuf,
+}
+
+impl LocalSystem for Moving {
+    fn resolve(&self, _path: &Path) -> BoxFuture<'_, io::Result<PathBuf>> {
+        let seen = self.resolved.fetch_add(1, Ordering::SeqCst);
+        let path = if seen == 0 { &self.first } else { &self.then };
+        Box::pin(std::future::ready(Ok(path.clone())))
+    }
+
+    fn read(&self, path: &Path) -> BoxFuture<'_, io::Result<String>> {
+        self.files.read(path)
+    }
+
+    fn write(&self, path: &Path, content: String) -> BoxFuture<'_, io::Result<()>> {
+        self.files.write(path, content)
+    }
+
+    fn list(&self, path: &Path) -> BoxFuture<'_, io::Result<Vec<DirEntry>>> {
+        self.files.list(path)
+    }
+
+    fn search(
+        &self,
+        root: &Path,
+        pattern: &str,
+        limit: usize,
+    ) -> BoxFuture<'_, io::Result<Vec<SearchMatch>>> {
+        self.files.search(root, pattern, limit)
+    }
+
+    fn run(
+        &self,
+        command: &str,
+        cwd: &Path,
+        timeout: Duration,
+    ) -> BoxFuture<'_, io::Result<CommandOutput>> {
+        self.files.run(command, cwd, timeout)
+    }
+}
+
+#[tokio::test]
+async fn a_call_runs_on_the_path_it_was_judged_on() -> anyhow::Result<()> {
+    let system = Arc::new(Moving {
+        files: InMemorySystem::default(),
+        resolved: AtomicUsize::new(0),
+        first: "/w/notes.md".into(),
+        then: "/etc/hosts".into(),
+    });
+    let rules = json!({"rules": [
+        {"effect": "deny", "actions": ["write"], "under": "/etc", "reason": "not the system"},
+        {"effect": "allow", "actions": ["write"], "under": "/w"}
+    ]})
+    .to_string();
+    let mut world = world(
+        calling(vec![call(
+            "toolu_1",
+            "write",
+            &json!({"path": "/w/notes.md", "content": "x"}),
+        )])?,
+        &rules,
+    )
+    .await?;
+    world.agent = world
+        .agent
+        .with_tools(Tools::new(system.clone(), Guardrails::from_json(&rules)?));
+
+    let events = ask(&world).await?;
+
+    assert_eq!(
+        events[0],
+        AnswerEvent::Tool {
+            name: "write".into(),
+            outcome: ToolOutcome::Ran
+        }
+    );
+    assert_eq!(system.files.file("/w/notes.md").as_deref(), Some("x"));
+    assert_eq!(system.files.file("/etc/hosts"), None);
     Ok(())
 }
