@@ -31,6 +31,9 @@ pub struct Config {
     pub model: ModelConfig,
     /// The price of each model, for the ledger.
     pub prices: PriceTable,
+    /// The file holding the guardrails base, as JSON rules. Without one, every action is left to
+    /// Pedro, which until the approval queue exists means refused.
+    pub guardrails: Option<PathBuf>,
     /// The bearer token clients must present.
     pub api_token: SecretString,
     /// The Anthropic API key.
@@ -77,6 +80,8 @@ struct ConfigFile {
     keys_dir: PathBuf,
     model: ModelConfig,
     prices: PriceTable,
+    #[serde(default)]
+    guardrails: Option<PathBuf>,
 }
 
 impl ConfigFile {
@@ -114,6 +119,7 @@ impl Config {
             directories,
             model: file.model,
             prices: file.prices,
+            guardrails: file.guardrails,
             api_token,
             anthropic_api_key,
         })
