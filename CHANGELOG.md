@@ -2,6 +2,42 @@
 
 All notable changes to this workspace will be documented in this file.
 
+## [0.5.0] - 2026-10-28
+
+### Features
+
+- **(sietch_storage)** Add the StorageBackend primitive and its DuckDB backend ([`b08e2c6`](https://github.com/org/repo/commit/b08e2c62dfcd3cd0a255d0ec0f760c4875ee533e))
+- **(sietch_storage)** Add the Valkey and NATS backends ([`c93f4a4`](https://github.com/org/repo/commit/c93f4a4301118d06cbbd2588aed5b16aae131b53))
+- **(sietch_state)** The runtime state as an object in memory ([`24f4c92`](https://github.com/org/repo/commit/24f4c92965f750fd3cbbb57eab5cb02cd9d26fbb))
+- **(sietch_guardrails)** Decide each action against a base of rules ([`be97035`](https://github.com/org/repo/commit/be970357b9265e2e02be448221e8b1337be4d8fa))
+- **(sietch_model)** Tool use: tools offered, tool calls, results and replayed turns ([`01a5128`](https://github.com/org/repo/commit/01a5128d84a9c9c8f73a589f46cd968508b610ee))
+- **(sietch_tools)** The six base tools over a machine's local system ([`cf4c756`](https://github.com/org/repo/commit/cf4c756b154d3e1cff32498aa5686759846051ce))
+- **(sietch_agents)** The free agent uses the base tools under the guardrails ([`c7485d1`](https://github.com/org/repo/commit/c7485d17a8db56421f5e17dd4edeb8773b22954b))
+- **(sietch_identity)** Versioned, transactional identity writes and the diary tools ([`8f42d35`](https://github.com/org/repo/commit/8f42d35cb07b097bdd5478792c755d5e7adc1083))
+- **(sietch_approvals)** What only Pedro can decide waits in an approval queue ([`ae06904`](https://github.com/org/repo/commit/ae0690470e0528822e0bf32205f42a2c2e98a94a))
+- **(sietch_daemon)** Single guardrails with a synced replica and project rules ([`28a0cef`](https://github.com/org/repo/commit/28a0cef51dfaf45e5a810a26bb50c045063bc427))
+- **(sietch_agents)** Sessions with an objective, opened by Pedro or the free agent ([`ee16c97`](https://github.com/org/repo/commit/ee16c97a3a184caff5fe46ae833e3dd801d6b48b))
+
+### Bug Fixes
+
+- **(sietch_storage)** Stop swallowing errors when opening a NATS bucket ([`525688e`](https://github.com/org/repo/commit/525688ec2ae4d33ee82427efbb20b932b225d75e))
+- **(sietch_tools)** Judge and run tools on where their paths really land ([`da4a376`](https://github.com/org/repo/commit/da4a376b5d4c049027f42c154c4b5655483e8aef))
+- **(sietch_identity)** Keep versions safe across processes and imports re-runnable ([`9f7513d`](https://github.com/org/repo/commit/9f7513df71271f54d4d0867614a9c817b10613a1))
+- **(sietch_approvals)** Apply the ticket 06 review findings ([`c0799c5`](https://github.com/org/repo/commit/c0799c54103820d4cfb22b63584715a279fad10d))
+- **(sietch_guardrails)** Apply the ticket 07 review findings ([`e7a8a90`](https://github.com/org/repo/commit/e7a8a9078fb538080c978697a345e03f2e8dd8ef))
+
+### Documentation
+
+- **(design)** Note the open service interface, Proxy and ticket 05 decisions ([`860b91b`](https://github.com/org/repo/commit/860b91b5625383fcce75c5d48fed3433ca54d97c))
+- **(ticket)** Split 05 into storage and state; mandate and role move to 14a ([`9b3d0f2`](https://github.com/org/repo/commit/9b3d0f2b26df1077b220755a91b4f915679163f0))
+- **(ticket)** Close 05, storage and state ([`25bf032`](https://github.com/org/repo/commit/25bf032ca2ebf4b8ffc10768fbac112a908226df))
+- **(ticket)** Close 04, base tools under guardrails ([`90da642`](https://github.com/org/repo/commit/90da642aba11942f56fb843e166616aefa03952e))
+- **(ticket)** Close 08, session with an objective ([`1a07d72`](https://github.com/org/repo/commit/1a07d72ad9691a2e85b08712ec0b48d701a3dd1c))
+
+### Revert
+
+- Restore ticket 04, reverted by mistake ([`af25c95`](https://github.com/org/repo/commit/af25c95399a0384239d7efb73033fa031454bac0))
+
 ## [0.4.0] - 2026-10-27
 
 ### Features
