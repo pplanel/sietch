@@ -11,7 +11,7 @@ use sietch_model::{
 use sietch_observability::{Observability, ObservabilityError};
 use sietch_tools::Tools;
 
-use crate::{Hook, Verdict, middleware::GuardrailsHook};
+use crate::{Diary, Hook, Verdict, middleware::GuardrailsHook};
 
 /// The most model calls one answer may take; a loop of tools past it is cut.
 const MAX_TURNS: usize = 32;
@@ -116,6 +116,7 @@ pub struct FreeAgent {
     observability: Observability,
     clock: Arc<dyn Clock>,
     tools: Option<Tools>,
+    diary: Option<Diary>,
     hooks: Vec<Arc<dyn Hook>>,
 }
 
@@ -138,6 +139,7 @@ impl FreeAgent {
             observability,
             clock,
             tools: None,
+            diary: None,
             hooks: Vec::new(),
         }
     }
@@ -149,6 +151,14 @@ impl FreeAgent {
         self.hooks
             .insert(0, Arc::new(GuardrailsHook::new(tools.clone())));
         self.tools = Some(tools);
+        self
+    }
+
+    /// This agent with its diary tools: it writes its diary outside the conversation and searches
+    /// it on demand, what it finds coming at the end of its context (ADR 0005).
+    #[must_use]
+    pub fn with_diary(mut self, diary: Diary) -> Self {
+        self.diary = Some(diary);
         self
     }
 
@@ -179,8 +189,15 @@ impl FreeAgent {
             .assemble(agent, query.text())
             .await
             .map_err(AgentError::Context)?;
+        let mut specs = Vec::new();
         if self.tools.is_some() {
-            request = request.with_tools(Tools::specs());
+            specs.extend(Tools::specs());
+        }
+        if self.diary.is_some() {
+            specs.extend(Diary::specs());
+        }
+        if !specs.is_empty() {
+            request = request.with_tools(specs);
         }
         self.write(
             agent,
@@ -247,20 +264,16 @@ impl FreeAgent {
                 break;
             }
         }
-        let (result, outcome) = match (refusal, &self.tools) {
-            (Some(reason), _) => (refused(call, reason.clone()), ToolOutcome::Refused(reason)),
-            (None, None) => {
-                let reason = "this agent has no tools".to_owned();
-                (refused(call, reason.clone()), ToolOutcome::Refused(reason))
+        let diary = self.diary.as_ref().filter(|_| Diary::handles(&call.name));
+        let (result, outcome) = match (refusal, diary, &self.tools) {
+            (Some(reason), _, _) => (refused(call, reason.clone()), ToolOutcome::Refused(reason)),
+            (None, Some(diary), _) => ran(diary.run(agent, call).await),
+            (None, None, Some(tools)) if Tools::is_base_tool(&call.name) => {
+                ran(tools.run(call).await)
             }
-            (None, Some(tools)) => {
-                let result = tools.run(call).await;
-                let outcome = if result.is_error {
-                    ToolOutcome::Failed
-                } else {
-                    ToolOutcome::Ran
-                };
-                (result, outcome)
+            (None, None, _) => {
+                let reason = format!("this agent has no tool named {}", call.name);
+                (refused(call, reason.clone()), ToolOutcome::Refused(reason))
             }
         };
         for hook in &self.hooks {
@@ -268,6 +281,16 @@ impl FreeAgent {
         }
         (result, outcome)
     }
+}
+
+/// A result that ran, with its outcome.
+const fn ran(result: ToolResult) -> (ToolResult, ToolOutcome) {
+    let outcome = if result.is_error {
+        ToolOutcome::Failed
+    } else {
+        ToolOutcome::Ran
+    };
+    (result, outcome)
 }
 
 fn refused(call: &ToolCall, reason: String) -> ToolResult {

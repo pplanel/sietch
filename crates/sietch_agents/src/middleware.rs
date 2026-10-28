@@ -65,6 +65,11 @@ impl GuardrailsHook {
 impl Hook for GuardrailsHook {
     fn before_tool<'a>(&'a self, _agent: AgentId, call: &'a ToolCall) -> BoxFuture<'a, Verdict> {
         async move {
+            // The guardrails judge actions on a machine; the agent's own tools, such as its
+            // diary, are not such actions.
+            if !Tools::is_base_tool(&call.name) {
+                return Verdict::Proceed;
+            }
             match self.tools.judge(call).await {
                 Decision::Allow => Verdict::Proceed,
                 Decision::Deny(reason) => {

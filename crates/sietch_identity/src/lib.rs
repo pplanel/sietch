@@ -6,7 +6,7 @@
 mod identity;
 mod identity_store;
 
-pub use identity::{Core, Identity, IdentityError, Import};
+pub use identity::{Core, DiaryEntry, DiaryError, Identity, IdentityError, Import, Version};
 pub use identity_store::{
     IdentityStore, InMemoryIdentityStore, LocalIdentityStore, Part, StoreError,
 };
