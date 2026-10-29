@@ -153,6 +153,7 @@
                 (craneLib.fileset.commonCargoSources ./crates/sietch_guardrails)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_history)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_identity)
+                (craneLib.fileset.commonCargoSources ./crates/sietch_leased_actor)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_model)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_observability)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_secrets)
