@@ -6,6 +6,9 @@ use sietch_common::Timestamp;
 use crate::error::{ArbiterError, WatcherError};
 use crate::types::{FencingToken, HeartbeatPayload, Mandate, NodeId, ProcessTermination, Role};
 
+/// Type alias for the cluster leader query response payload.
+pub type ClusterLeaderQueryResponse = Result<Option<(NodeId, Mandate, Timestamp)>, ArbiterError>;
+
 /// Inbound commands routed to the JetStream arbiter actor.
 #[derive(Debug)]
 pub enum ArbiterCommand {
@@ -28,7 +31,7 @@ pub enum ArbiterCommand {
     },
     /// Queries the currently recognized cluster leader and mandate.
     QueryCurrent {
-        responder: oneshot::Sender<Result<Option<(NodeId, Mandate, Timestamp)>, ArbiterError>>,
+        responder: oneshot::Sender<ClusterLeaderQueryResponse>,
     },
 }
 
