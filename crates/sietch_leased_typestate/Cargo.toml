@@ -1,0 +1,16 @@
+[package]
+name = "sietch_leased_typestate"
+description = "LeaseD proposal 1: Typestate-driven consensus and supervision protocol with compile-time state invariants"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+sietch_common = { workspace = true }
+thiserror = { workspace = true }
+my-workspace-hack.workspace = true
+
+[lints]
+workspace = true
