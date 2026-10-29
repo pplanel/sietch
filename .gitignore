@@ -10,3 +10,6 @@
 *.profraw
 lcov.info
 cobertura.xml
+/.scannerwork/scanner-report
+/.scannerwork/scanner-report
+/.zed

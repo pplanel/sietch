@@ -9,7 +9,6 @@ publish = false
 
 [dependencies]
 async-nats = { workspace = true }
-duckdb = { workspace = true }
 futures = { workspace = true }
 redis = { workspace = true }
 thiserror = { workspace = true }

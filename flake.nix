@@ -185,8 +185,7 @@
             # A coverage leaf: don't archive the ~775 MB instrumented target into
             # the store, nothing downstream reuses it.
             doInstallCargoArtifacts = false;
-            cargoTarpaulinExtraArgs =
-              "--skip-clean --workspace --all-features --engine llvm --out Lcov --output-dir $out";
+            cargoTarpaulinExtraArgs = "--skip-clean --workspace --all-features --engine llvm --out Lcov --output-dir $out";
             # tarpaulin records absolute sandbox paths
             # (/nix/var/nix/builds/.../source/crates/...). Rewrite the lcov SF:
             # lines to repo-relative paths (crates/...) so Codecov matches files
@@ -251,7 +250,6 @@
 
           packages = with pkgs; [
             valkey
-            nats-server
             sd
             just
             cargo-edit
