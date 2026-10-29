@@ -3694,6 +3694,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "sietch_leased_sans_io"
+version = "0.5.0"
+dependencies = [
+ "my-workspace-hack",
+ "sietch_common",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "sietch_model"
 version = "0.5.0"
 dependencies = [
