@@ -138,7 +138,7 @@ pub struct MandateGuard<'a> {
     pub(crate) _marker: PhantomData<&'a Principal>,
 }
 
-impl<'a> MandateGuard<'a> {
+impl MandateGuard<'_> {
     /// Returns the active fencing token.
     #[must_use]
     pub const fn fencing_token(&self) -> &FencingToken {

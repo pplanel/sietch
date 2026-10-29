@@ -88,6 +88,7 @@
 #![allow(
     clippy::todo,
     clippy::needless_pass_by_value,
+    clippy::doc_markdown,
     dead_code,
     unused_variables,
     reason = "architecture proposal: bodies are intentionally `todo!()`, see the crate docs"
