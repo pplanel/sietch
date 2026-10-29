@@ -3694,6 +3694,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sietch_leased_reactive"
+version = "0.5.0"
+dependencies = [
+ "futures",
+ "my-workspace-hack",
+ "sietch_common",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "sietch_model"
 version = "0.5.0"
 dependencies = [
