@@ -71,7 +71,9 @@ axum-extra = { version = "0.12.6", default-features = false, features = [
 ] }
 # The DuckDB storage backend (SQL on a local file), inside sietch_storage only; bundled so the
 # library matches the crate.
-duckdb = { version = "1.20000.0", default-features = false }
+duckdb = { version = "1.20000.0", default-features = false, features = [
+  "download-lib",
+] }
 # The daemon's command line: `--as <agent>` and the `keygen` and `import` subcommands.
 clap = { version = "4.6.7", features = ["derive"] }
 # `Stream`, `BoxStream`/`BoxFuture` for the dyn-compatible async traits.
