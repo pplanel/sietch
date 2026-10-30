@@ -2,6 +2,15 @@
 
 All notable changes to this workspace will be documented in this file.
 
+## [0.5.1] - 2026-10-30
+
+### Bug Fixes
+
+- Removing large dependency (duckdb embedded) ([`dff4bd3`](https://github.com/org/repo/commit/dff4bd3021c2cc0863a007b542a804447b238e46))
+- Cargo lock updated ([`40a1691`](https://github.com/org/repo/commit/40a16917fbcf600412d756ce66cfd57313b1d3f9))
+- Added duckdb library dependency ([`9f4faab`](https://github.com/org/repo/commit/9f4faabf128a1de7e41436dc2aa52c555fca9b6d))
+- Ed ([`d581210`](https://github.com/org/repo/commit/d5812105093c99a2dbbf3a44ac0e5fb132f16b7e))
+
 ## [0.5.0] - 2026-10-28
 
 ### Features
