@@ -12,6 +12,7 @@
 
     # Crane is a pure library flake and no longer takes a nixpkgs input
     crane.url = "github:ipetkov/crane";
+    duckdb-nix.url = "github:pplanel/duckdb-nix";
   };
 
   outputs = {
@@ -20,12 +21,14 @@
     flake-utils,
     rust-overlay,
     crane,
+    duckdb-nix,
   }:
     (flake-utils.lib.eachDefaultSystem (
       system: let
         pkgs = import nixpkgs {
           inherit system;
-          overlays = [(import rust-overlay)];
+
+          overlays = [(import rust-overlay) duckdb-nix.overlays.default];
         };
         inherit (pkgs) lib;
 
@@ -259,7 +262,16 @@
             cargo-release
             git-cliff
             cocogitto
+            duckdb.core
+            pkg-config
           ];
+          # libduckdb-sys (default-features = false) links against a system
+          # libduckdb: point it at the duckdb-core outputs. The dylib's install
+          # name is its absolute /nix/store path, so no runtime DYLD var is needed.
+          shellHook = ''
+            export DUCKDB_LIB_DIR="${pkgs.duckdb.core}/lib"
+            export DUCKDB_INCLUDE_DIR="${pkgs.duckdb.core.dev}/include"
+          '';
         };
       }
     ))
