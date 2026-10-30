@@ -9,12 +9,12 @@ publish = false
 
 [dependencies]
 async-nats = { workspace = true }
-duckdb = { workspace = true }
 futures = { workspace = true }
 redis = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt"] }
 my-workspace-hack.workspace = true
+duckdb = { workspace = true, default-features = false }
 
 [dev-dependencies]
 anyhow = { workspace = true }

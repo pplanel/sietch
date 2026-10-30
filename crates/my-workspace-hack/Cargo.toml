@@ -67,7 +67,6 @@ zerovec = { version = "0.11", default-features = false, features = ["alloc", "de
 [build-dependencies]
 base64 = { version = "0.23" }
 bytes = { version = "1", features = ["serde"] }
-cc = { version = "1", default-features = false, features = ["parallel"] }
 getrandom-6f8ce4dd05d13bba = { package = "getrandom", version = "0.2", default-features = false, features = ["std"] }
 http = { version = "1" }
 httparse = { version = "1" }
@@ -113,6 +112,7 @@ tower = { version = "0.5", default-features = false, features = ["log", "make", 
 
 [target.aarch64-apple-darwin.build-dependencies]
 bitflags = { version = "2", default-features = false, features = ["std"] }
+cc = { version = "1", default-features = false, features = ["parallel"] }
 errno = { version = "0.3" }
 libc = { version = "0.2" }
 rustix = { version = "1", features = ["fs"] }
@@ -136,6 +136,7 @@ tower = { version = "0.5", default-features = false, features = ["log", "make", 
 
 [target.x86_64-unknown-linux-gnu.build-dependencies]
 bitflags = { version = "2", default-features = false, features = ["std"] }
+cc = { version = "1", default-features = false, features = ["parallel"] }
 libc = { version = "0.2" }
 rustix = { version = "1", features = ["fs"] }
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "aws_lc_rs"] }
@@ -158,6 +159,7 @@ tower = { version = "0.5", default-features = false, features = ["log", "make", 
 
 [target.aarch64-unknown-linux-gnu.build-dependencies]
 bitflags = { version = "2", default-features = false, features = ["std"] }
+cc = { version = "1", default-features = false, features = ["parallel"] }
 libc = { version = "0.2" }
 rustix = { version = "1", features = ["fs"] }
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "aws_lc_rs"] }

@@ -14,9 +14,17 @@ sietch_common = { workspace = true }
 sietch_daemon = { workspace = true }
 sietch_identity = { workspace = true }
 sietch_secrets = { workspace = true }
-tokio = { workspace = true, features = ["fs", "macros", "rt-multi-thread", "signal"] }
+tokio = { workspace = true, features = [
+  "fs",
+  "macros",
+  "rt-multi-thread",
+  "signal",
+] }
 tracing = { workspace = true }
 my-workspace-hack.workspace = true
 
 [lints]
 workspace = true
+
+[profile.release]
+debug = true

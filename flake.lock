@@ -15,6 +15,24 @@
         "type": "github"
       }
     },
+    "duckdb-nix": {
+      "inputs": {
+        "nixpkgs": "nixpkgs"
+      },
+      "locked": {
+        "lastModified": 1792389101,
+        "narHash": "sha256-KcpUsCosGDg3whHiTf9zcWTU3xcweY7NBd63p8OeYUU=",
+        "owner": "pplanel",
+        "repo": "duckdb-nix",
+        "rev": "9a2c9bdc6d1d487bfc22d974f7f0b9e68bd1c81b",
+        "type": "github"
+      },
+      "original": {
+        "owner": "pplanel",
+        "repo": "duckdb-nix",
+        "type": "github"
+      }
+    },
     "flake-utils": {
       "inputs": {
         "systems": "systems"
@@ -35,6 +53,22 @@
     },
     "nixpkgs": {
       "locked": {
+        "lastModified": 1779560665,
+        "narHash": "sha256-tpyBcxPpcQb8ukyNF7DoCwfSY3VPsxHoYwj00Cayv5o=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "64c08a7ca051951c8eae34e3e3cb1e202fe36786",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "ref": "nixos-unstable",
+        "repo": "nixpkgs",
+        "type": "github"
+      }
+    },
+    "nixpkgs_2": {
+      "locked": {
         "lastModified": 1792502884,
         "narHash": "sha256-IoNisKcGbUjdd45qCqywGMCYmZ5EnkxezvLII0FWwNA=",
         "owner": "NixOS",
@@ -52,8 +86,9 @@
     "root": {
       "inputs": {
         "crane": "crane",
+        "duckdb-nix": "duckdb-nix",
         "flake-utils": "flake-utils",
-        "nixpkgs": "nixpkgs",
+        "nixpkgs": "nixpkgs_2",
         "rust-overlay": "rust-overlay"
       }
     },
