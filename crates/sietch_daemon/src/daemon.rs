@@ -20,9 +20,9 @@ use sietch_tools::{LocalMachine, Tools};
 use sietch_transport::Http;
 
 use crate::{
-    ApprovalsService, ChatService, Config, Directories, GuardrailsService, GuardrailsServiceError,
-    HealthService, Registry, RegistryError, Served, ServedError, SessionsService,
-    SupervisionPolicy,
+    ApprovalsService, ChatService, Config, DashboardService, Directories, GuardrailsService,
+    GuardrailsServiceError, HealthService, Registry, RegistryError, Served, ServedError,
+    SessionsService, SupervisionPolicy,
 };
 
 /// A sietch daemon, built from its configuration.
@@ -149,16 +149,19 @@ impl Daemon {
         let sessions = Sessions::new(state.clone(), agent.clone(), Arc::new(SystemClock));
 
         let mut registry = Registry::new(SupervisionPolicy::default());
-        registry.serve(Http::new(
-            config.listen,
-            Arc::new(TokenAuth::new(config.api_token)),
-        ));
+        let http = Http::new(config.listen, Arc::new(TokenAuth::new(config.api_token)));
+        registry.serve(
+            DashboardService::PUBLIC_PATHS
+                .into_iter()
+                .fold(http, Http::public),
+        );
         registry.register(HealthService::new(registry.health()))?;
         registry.register(guardrails)?;
         registry
             .register(ChatService::new(agent, served.clone()).with_sessions(sessions.clone()))?;
         registry.register(SessionsService::new(sessions, served))?;
         registry.register(ApprovalsService::new(approvals))?;
+        registry.register(DashboardService::new(state.clone()))?;
         tracing::info!(listen = %config.listen, model = %config.model.id, "sietch daemon running");
         registry.run(shutdown).await;
         tracing::info!("sietch daemon stopped");

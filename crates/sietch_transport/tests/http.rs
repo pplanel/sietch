@@ -1,5 +1,5 @@
 //! The HTTP transport, driven through its router: what a service hands it is served only to an
-//! authenticated caller.
+//! authenticated caller, except the paths declared public.
 
 use std::{net::SocketAddr, sync::Arc};
 
@@ -88,5 +88,56 @@ async fn the_endpoints_of_several_services_are_served_together() -> anyhow::Resu
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(body(response).await?, expected);
     }
+    Ok(())
+}
+
+/// A router with `/docs` public, beside paths that look like it and one that is nothing like it.
+fn router_with_public_docs() -> Router {
+    let ok = || async { "ok" };
+    let service = Router::new()
+        .route("/docs", get(ok))
+        .route("/docs/ui.css", get(ok))
+        .route("/docs-old", get(ok))
+        .route("/docsx", get(ok))
+        .route("/ping", get(ok));
+    http().public("/docs").router(vec![service])
+}
+
+async fn status(router: &Router, path: &str) -> anyhow::Result<StatusCode> {
+    let request = Request::get(path).body(Body::empty())?;
+    Ok(router.clone().oneshot(request).await?.status())
+}
+
+#[tokio::test]
+async fn a_public_path_and_what_is_under_it_are_served_without_a_token() -> anyhow::Result<()> {
+    let router = router_with_public_docs();
+    for path in ["/docs", "/docs/ui.css"] {
+        assert_eq!(status(&router, path).await?, StatusCode::OK, "{path}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_path_that_only_starts_like_a_public_one_is_still_refused() -> anyhow::Result<()> {
+    let router = router_with_public_docs();
+    for path in ["/docs-old", "/docsx", "/ping"] {
+        assert_eq!(
+            status(&router, path).await?,
+            StatusCode::UNAUTHORIZED,
+            "{path}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn climbing_out_of_a_public_path_does_not_reach_a_protected_one() -> anyhow::Result<()> {
+    let router = router_with_public_docs();
+    // The dots are not resolved, so the path is no route at all: it passes the gate as public and
+    // finds nothing, instead of reaching `/ping` without a token.
+    assert_eq!(
+        status(&router, "/docs/../ping").await?,
+        StatusCode::NOT_FOUND
+    );
     Ok(())
 }

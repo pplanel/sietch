@@ -77,6 +77,49 @@ struct Entry {
     version: Version,
 }
 
+/// One entry of a snapshot, as it is shown to a person.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EntryView {
+    /// Where it sits.
+    pub key: String,
+    /// The version of the write that made it.
+    pub version: u64,
+    /// What it holds. Values are written as JSON, so it is shown as JSON; bytes that are not are
+    /// shown as text.
+    pub value: serde_json::Value,
+}
+
+/// A snapshot as it is shown to a person: for reading, never for logic.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SnapshotView {
+    /// The version of the last write.
+    pub last: u64,
+    /// The entries, in key order.
+    pub entries: Vec<EntryView>,
+}
+
+impl Snapshot {
+    /// This snapshot as it is shown: every entry with its key, version and value, in key order.
+    #[must_use]
+    pub fn view(&self) -> SnapshotView {
+        let entries = self
+            .entries
+            .iter()
+            .map(|(key, entry)| EntryView {
+                key: key.as_str().to_owned(),
+                version: entry.version.0,
+                value: serde_json::from_slice(&entry.value).unwrap_or_else(|_| {
+                    serde_json::Value::String(String::from_utf8_lossy(&entry.value).into_owned())
+                }),
+            })
+            .collect();
+        SnapshotView {
+            last: self.last,
+            entries,
+        }
+    }
+}
+
 struct Write {
     key: Key,
     value: Option<Vec<u8>>,

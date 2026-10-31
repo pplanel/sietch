@@ -9,4 +9,4 @@ mod state;
 
 pub use durable::{DuckDbDurable, Durable, DurableError, InMemoryDurable, Loaded, Stored};
 pub use key::{Key, KeyError};
-pub use state::{Expected, Snapshot, State, StateError, Version};
+pub use state::{EntryView, Expected, Snapshot, SnapshotView, State, StateError, Version};
