@@ -2,6 +2,12 @@
 
 All notable changes to this workspace will be documented in this file.
 
+## [0.6.0] - 2026-10-31
+
+### Features
+
+- **(dashboard)** Serve a dashboard page over HTTP ([`6f751f5`](https://github.com/org/repo/commit/6f751f595f910c080b4edfc7e7b60056eee042a3))
+
 ## [0.5.1] - 2026-10-30
 
 ### Bug Fixes
