@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sietch</title>
+<style>
+:root{--bg:#0f1115;--panel:#171a21;--line:#262b36;--fg:#e6e8ee;--dim:#8a91a3;--ok:#3ecf8e;--warn:#f5a524;--bad:#f06a6a;--acc:#7c9cff}
+@media (prefers-color-scheme:light){:root{--bg:#f5f6f8;--panel:#fff;--line:#dfe2e8;--fg:#1b1e26;--dim:#667085;--ok:#12a36a;--warn:#c27803;--bad:#d03a3a;--acc:#3b5bdb}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif}
+header{display:flex;gap:12px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+header h1{font-size:16px;margin:0;margin-right:auto}
+main{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:12px;padding:12px 16px}
+@media (max-width:900px){main{grid-template-columns:1fr}}
+.col{display:flex;flex-direction:column;gap:12px;min-width:0}
+section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0}
+h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin:0 0 8px;display:flex;justify-content:space-between}
+input,select,textarea,button{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+button{cursor:pointer}button:hover{border-color:var(--acc)}
+button.ok{border-color:var(--ok)}button.bad{border-color:var(--bad)}
+.dim{color:var(--dim)}.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:var(--dim)}
+.up{background:var(--ok)}.degraded{background:var(--warn)}.down{background:var(--bad)}
+#log{height:50vh;overflow:auto;display:flex;flex-direction:column;gap:8px;padding:2px}
+.msg{padding:8px 10px;border-radius:8px;border:1px solid var(--line);white-space:pre-wrap;word-break:break-word}
+.msg.user{align-self:flex-end;background:var(--bg);max-width:85%}
+.msg.agent{background:color-mix(in srgb,var(--acc) 8%,var(--panel))}
+.msg .why{color:var(--dim);font-style:italic;font-size:12px;margin-bottom:4px}
+.chip{display:inline-block;font-size:11px;border:1px solid var(--line);border-radius:10px;padding:0 7px;margin:0 4px 4px 0;color:var(--dim)}
+.err{color:var(--bad)}
+.tool{display:block;border-left:3px solid var(--dim);padding:2px 8px;margin:4px 0;font-size:12px;background:var(--bg);border-radius:4px}
+.tool.ran{border-color:var(--ok)}.tool.failed{border-color:var(--bad)}.tool.refused{border-color:var(--warn)}
+#note.bad{border-color:var(--bad);color:var(--bad)}
+.tabs{display:flex;gap:6px;margin-bottom:6px}.tabs button.on{border-color:var(--acc);color:var(--acc)}
+#raw{height:50vh;overflow:auto}
+#profilepane{height:50vh;overflow:auto}
+#profile .call{border:1px solid var(--line);border-radius:8px;padding:8px;margin:8px 0}
+#profilepane pre{max-height:35vh;white-space:pre-wrap;word-break:break-word;background:var(--bg);padding:6px;border-radius:6px;margin:4px 0 0}
+#raw .call{border:1px solid var(--line);border-radius:8px;padding:8px;margin:8px 0}
+#raw pre{max-height:none;white-space:pre-wrap;word-break:break-all;background:var(--bg);padding:6px;border-radius:6px;margin:2px 0 6px}
+#chat-form{display:flex;gap:6px;margin-top:8px}#chat-form textarea{flex:1;resize:vertical;min-height:44px}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:4px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+.item{border:1px solid var(--line);border-radius:8px;padding:8px;margin-bottom:8px;display:flex;flex-direction:column;gap:4px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.kpi b{display:block;font-size:20px}
+pre{margin:0;overflow:auto;max-height:200px;font-size:12px}
+#note{position:fixed;right:16px;bottom:16px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 12px;display:none}
+</style>
+</head>
+<body>
+<header>
+  <h1>sietch</h1>
+  <span id="auth" class="dim">sem token</span>
+  <input id="token" type="password" placeholder="bearer token" autocomplete="off" size="22">
+  <label class="row"><input id="speak" type="checkbox"> falar respostas</label>
+</header>
+<main>
+  <div class="col">
+    <section>
+      <h2><span>Chat</span><span id="chat-state" class="dim"></span></h2>
+      <div class="row" style="margin-bottom:8px">
+        <select id="agent"><option>liet</option><option>duncan</option><option>thufir</option></select>
+        <select id="target"><option value="query">pergunta avulsa (/query)</option></select>
+      </div>
+      <div class="tabs"><button id="tab-log" class="on" type="button">Conversa</button><button id="tab-raw" type="button">Raw</button><button id="tab-state" type="button">State</button><button id="tab-profile" type="button">Perfil</button></div>
+      <div id="log"></div>
+      <div id="raw" style="display:none"></div>
+      <div id="statepane" style="display:none"><div id="state-head" class="dim"></div><pre id="state" style="max-height:50vh"></pre></div>
+      <div id="profilepane" style="display:none"><div id="profile-head" class="dim"></div><div id="profile"></div></div>
+      <form id="chat-form"><textarea id="msg" placeholder="Enter envia, Shift+Enter quebra linha" rows="2"></textarea><button id="send">enviar</button></form>
+    </section>
+    <section>
+      <h2><span>Sessões</span><span id="ss-n" class="dim"></span></h2>
+      <table><tbody id="sessions"></tbody></table>
+      <form id="open" class="row" style="margin-top:8px">
+        <select id="o-agent"><option>liet</option><option>duncan</option><option>thufir</option></select>
+        <input id="o-obj" placeholder="objetivo" size="24" required>
+        <input id="o-proj" placeholder="/caminho/do/projeto" size="24" required>
+        <button>abrir sessão</button>
+      </form>
+    </section>
+  </div>
+  <div class="col">
+    <section><h2><span>Saúde</span><span id="hl-all" class="dim"></span></h2><div id="health"></div></section>
+    <section>
+      <h2><span>Métricas</span></h2>
+      <div class="grid">
+        <div class="kpi"><span class="dim">serviços up</span><b id="k-up">-</b></div>
+        <div class="kpi"><span class="dim">sessões</span><b id="k-ss">-</b></div>
+        <div class="kpi"><span class="dim">aprovações</span><b id="k-ap">-</b></div>
+        <div class="kpi"><span class="dim">chamadas</span><b id="k-n">0</b></div>
+        <div class="kpi"><span class="dim">1º token</span><b id="k-ttft">-</b></div>
+        <div class="kpi"><span class="dim">total</span><b id="k-total">-</b></div>
+        <div class="kpi"><span class="dim">tools</span><b id="k-tools">0</b></div>
+        <div class="kpi"><span class="dim">tools com problema</span><b id="k-tfail">0</b></div>
+      </div>
+      <div class="dim" style="margin:8px 0 2px">latência das últimas chamadas (ms)</div>
+      <svg id="spark" width="100%" height="40" viewBox="0 0 200 40" preserveAspectRatio="none"></svg>
+      <div class="dim" style="margin:8px 0 2px">custo por agente</div>
+      <div id="costs"></div>
+    </section>
+    <section><h2><span>Aprovações</span><span id="ap-n" class="dim"></span></h2><div id="approvals"></div></section>
+    <section><h2><span>Guardrails</span></h2><details><summary class="dim">ver regras</summary><pre id="guard"></pre></details></section>
+  </div>
+</main>
+<div id="note"></div>
+<script>
+'use strict';
+const AGENTS = ['liet', 'duncan', 'thufir'];
+const $ = (s) => document.querySelector(s);
+const h = (tag, attrs = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v);
+  }
+  for (const c of kids.flat()) e.append(c);
+  return e;
+};
+let token = '';
+try { token = sessionStorage.getItem('sietch.token') || ''; } catch (_) { /* no storage: the token lives in the field */ }
+$('#token').value = token;
+$('#token').addEventListener('change', (e) => {
+  token = e.target.value.trim();
+  try { sessionStorage.setItem('sietch.token', token); } catch (_) { /* see above */ }
+  poll();
+});
+const api = (path, opts = {}) => fetch(path, {
+  ...opts,
+  headers: { Authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+});
+let unauth = false;
+async function getJson(path) {
+  const r = await api(path);
+  if (r.status === 401) { unauth = true; throw new Error('401'); }
+  return r.json();
+}
+let noteTimer;
+function note(text, bad = false) {
+  const n = $('#note');
+  n.textContent = text; n.className = bad ? 'bad' : ''; n.style.display = 'block';
+  clearTimeout(noteTimer); noteTimer = setTimeout(() => { n.style.display = 'none'; }, bad ? 12000 : 4000);
+}
+async function fail(what, r) {
+  let why = '';
+  try { const b = await r.json(); why = b.error || JSON.stringify(b); } catch (_) { /* no body */ }
+  note(what + ': HTTP ' + r.status + (why ? ' — ' + why : ''), true);
+}
+const val = (r) => (r.status === 'fulfilled' ? r.value : null);
+let lastKey = {};
+function changed(name, key) { if (lastKey[name] === key) return false; lastKey[name] = key; return true; }
+
+function renderHealth(hl) {
+  const box = $('#health'); box.replaceChildren();
+  if (!hl) { $('#hl-all').textContent = ''; $('#k-up').textContent = '-'; return; }
+  $('#hl-all').textContent = hl.status;
+  const up = hl.services.filter((s) => s.status === 'up').length;
+  $('#k-up').textContent = up + '/' + hl.services.length;
+  for (const s of hl.services) {
+    box.append(h('div', {}, h('span', { class: 'dot ' + s.status }), s.name,
+      s.reason ? h('span', { class: 'dim' }, ' — ' + s.reason) : ''));
+  }
+}
+function renderCosts(results) {
+  const box = $('#costs'); box.replaceChildren();
+  results.forEach((r, i) => {
+    const c = val(r);
+    box.append(h('div', { class: 'row' }, h('b', {}, AGENTS[i]),
+      h('span', { class: 'dim' }, c && c.cost !== undefined ? '$' + Number(String(c.cost).replace('$', '')).toFixed(4) : '—')));
+  });
+}
+function renderSessions(list) {
+  const body = $('#sessions'); body.replaceChildren();
+  $('#ss-n').textContent = list ? list.length : '';
+  $('#k-ss').textContent = list ? list.length : '-';
+  if (!list) return;
+  if (!list.length) body.append(h('tr', {}, h('td', { class: 'dim' }, 'nenhuma sessão aberta')));
+  for (const s of list) {
+    const ended = s.stage === 'end_proposed';
+    body.append(h('tr', {},
+      h('td', {}, h('b', {}, s.agent), h('div', { class: 'dim' }, s.project)),
+      h('td', {}, s.objective, ended ? h('div', { class: 'dim' }, 'fim proposto: ' + (s.summary || '')) : ''),
+      h('td', {}, h('span', { class: 'chip' }, s.stage), h('div', { class: 'dim' }, '$' + Number(String(s.cost).replace('$', '')).toFixed(4))),
+      h('td', { class: 'row' },
+        h('button', { onclick: () => { $('#target').value = s.id; $('#agent').value = s.agent; $('#msg').focus(); } }, 'chat'),
+        ended ? h('button', { class: 'ok', onclick: () => endSession(s.id) }, 'encerrar') : '')));
+  }
+  const sel = $('#target'); const keep = sel.value;
+  if (changed('targets', list.map((s) => s.id).join())) {
+    sel.replaceChildren(h('option', { value: 'query' }, 'pergunta avulsa (/query)'),
+      ...list.map((s) => h('option', { value: s.id }, s.agent + ': ' + s.objective.slice(0, 40))));
+    sel.value = [...sel.options].some((o) => o.value === keep) ? keep : 'query';
+  }
+}
+async function endSession(id) {
+  const r = await api('/sessions/' + id + '/end', { method: 'POST' });
+  if (r.ok) note('sessão encerrada'); else await fail('encerrar', r);
+  poll();
+}
+$('#open').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api('/sessions', { method: 'POST', body: JSON.stringify({
+      agent: $('#o-agent').value, objective: $('#o-obj').value, project: $('#o-proj').value }) });
+    if (!r.ok) { await fail('abrir sessão', r); return; }
+    const { session } = await r.json();
+    $('#o-obj').value = ''; await poll();
+    $('#target').value = session; $('#agent').value = $('#o-agent').value;
+    note('sessão aberta');
+  } catch (err) { note('abrir sessão: ' + err, true); }
+});
+function renderApprovals(list) {
+  const pending = (list || []).filter((a) => a.status === 'pending');
+  $('#ap-n').textContent = list ? pending.length : '';
+  $('#k-ap').textContent = list ? pending.length : '-';
+  if (busy) $('#chat-state').textContent = pending.length ? 'aguardando sua aprovação…' : 'respondendo…';
+  if (!changed('approvals', pending.map((a) => a.id).join())) return;
+  const box = $('#approvals'); box.replaceChildren();
+  if (!pending.length) { box.append(h('div', { class: 'dim' }, 'nada esperando você')); return; }
+  for (const a of pending) {
+    const why = h('input', { placeholder: 'motivo, se recusar' });
+    const act = async (ok) => {
+      const body = ok ? { approve: true } : { approve: false, reason: why.value || 'recusado no dashboard' };
+      const r = await api('/approvals/' + a.id, { method: 'POST', body: JSON.stringify(body) });
+      if (!r.ok) await fail('aprovação', r);
+      lastKey.approvals = null; poll();
+    };
+    box.append(h('div', { class: 'item' },
+      h('b', {}, (a.agent || '—') + ' · ' + a.kind), h('div', {}, a.what), h('div', { class: 'dim' }, a.why), why,
+      h('div', { class: 'row' }, h('button', { class: 'ok', onclick: () => act(true) }, 'aprovar'),
+        h('button', { class: 'bad', onclick: () => act(false) }, 'recusar'))));
+  }
+}
+async function poll() {
+  unauth = false;
+  const [hl, ss, ap, gr, ...co] = await Promise.allSettled([
+    getJson('/health'), getJson('/sessions'), getJson('/approvals'), getJson('/guardrails'),
+    ...AGENTS.map((a) => getJson('/costs/' + a))]);
+  const a = $('#auth');
+  a.textContent = unauth ? 'token ausente ou recusado' : (val(hl) ? 'conectado' : 'sem resposta');
+  a.className = unauth || !val(hl) ? 'err' : 'dim';
+  // each panel on its own: one that breaks must not stop the others from refreshing
+  const safe = (name, f) => { try { f(); } catch (e) { console.error('dashboard: ' + name, e); note(name + ': ' + e, true); } };
+  safe('saúde', () => renderHealth(val(hl)));
+  safe('sessões', () => renderSessions(val(ss)));
+  safe('aprovações', () => renderApprovals(val(ap)));
+  safe('custos', () => renderCosts(co));
+  safe('guardrails', () => { if (val(gr)) $('#guard').textContent = JSON.stringify(val(gr), null, 2); });
+  if (tab === 'state') loadState();
+}
+
+// chat, with the metrics only the page can see: how long the answer took to start and to end
+const calls = [];
+let busy = false;
+// every chat call as it crossed the wire; the token is never kept
+const raws = [];
+const TABS = { log: ['#log', 'flex'], raw: ['#raw', 'block'], state: ['#statepane', 'block'], profile: ['#profilepane', 'block'] };
+let tab = 'log';
+function showTab(name) {
+  tab = name;
+  for (const [n, [pane, shown]] of Object.entries(TABS)) {
+    $(pane).style.display = n === name ? shown : 'none';
+    $('#tab-' + n).className = n === name ? 'on' : '';
+  }
+}
+async function loadState() {
+  try {
+    const s = await getJson('/state');
+    $('#state-head').textContent = 'última versão ' + s.last + ' · ' + s.entries.length + ' entradas';
+    $('#state').textContent = JSON.stringify(s.entries, null, 2);
+  } catch (e) { $('#state-head').textContent = 'não consegui ler o state: ' + e; }
+}
+$('#tab-log').addEventListener('click', () => showTab('log'));
+$('#tab-raw').addEventListener('click', () => { showTab('raw'); renderRaw(); });
+$('#tab-state').addEventListener('click', () => { showTab('state'); loadState(); });
+// the agent's whole profile, in the clear; the daemon serves it only when started with "debug": true
+async function loadProfile() {
+  const agent = $('#agent').value, box = $('#profile'), head = $('#profile-head');
+  box.replaceChildren();
+  try {
+    const r = await api('/debug/agents/' + agent);
+    const text = await r.text();
+    if (r.status === 404 && !text) { head.textContent = 'rota de debug desligada: suba o daemon com "debug": true na config'; return; }
+    const p = JSON.parse(text);
+    if (!r.ok) { head.textContent = agent + ': ' + (p.error || 'HTTP ' + r.status); return; }
+    const last = p.core_versions.length ? 'v' + p.core_versions[p.core_versions.length - 1] : 'versão importada';
+    head.textContent = agent + ' · self ' + last + ' · ' + p.core.length + ' caracteres de self · ' + p.diary.length + ' de diário';
+    const sec = (title, ...kids) => box.append(h('div', { class: 'call' }, h('b', {}, title), ...kids));
+    sec('Self (é o prompt de sistema de toda chamada)', h('pre', {}, p.core));
+    sec('Momentos (o diário; não vai no contexto, só pela tool search_diary)', h('pre', {}, p.diary || '(vazio)'));
+    sec('Contexto de uma pergunta avulsa', h('pre', {}, 'system   = o self acima, sem mais nada\nmessages = [ a pergunta ]\ntools    = ' + p.base_tools.map((t) => t.name).join(', ') + '\n           (a lista real também leva as tools do diário e, em sessão, as da sessão)\nthinking = adaptive, resumido'));
+    sec('Ferramentas base', h('pre', {}, p.base_tools.map((t) => t.name + ' — ' + t.description).join('\n')));
+    sec('Versões do self', h('pre', {}, p.core_versions.length ? p.core_versions.map((v) => 'v' + v).join(' ') : 'nenhuma ainda (o texto importado vira v1 na primeira mudança)'));
+  } catch (e) { head.textContent = 'não consegui ler o perfil: ' + e; }
+}
+$('#tab-profile').addEventListener('click', () => { showTab('profile'); loadProfile(); });
+$('#agent').addEventListener('change', () => { if (tab === 'profile') loadProfile(); });
+async function copyRaw() {
+  try { await navigator.clipboard.writeText(JSON.stringify(raws, null, 2)); note('copiado'); }
+  catch (_) { note('não consegui copiar', true); }
+}
+function renderRaw() {
+  const box = $('#raw'); box.replaceChildren();
+  box.append(h('div', { class: 'row' }, h('button', { type: 'button', onclick: copyRaw }, 'copiar tudo'),
+    h('span', { class: 'dim' }, 'o que a página enviou ao daemon e o que ele devolveu (token oculto). O contexto que o daemon monta para o modelo não passa por aqui.')));
+  if (!raws.length) { box.append(h('div', { class: 'dim' }, 'nenhuma chamada ainda')); return; }
+  for (const c of [...raws].reverse()) {
+    box.append(h('div', { class: 'call' },
+      h('b', {}, c.when + ' · ' + c.method + ' ' + c.url + ' · ' + (c.status ?? '…') + ' · ' + (c.ms ?? '…') + ' ms'),
+      h('div', { class: 'dim' }, 'enviado'),
+      h('pre', {}, 'Authorization: Bearer ••••\n' + JSON.stringify(c.body, null, 2)),
+      h('div', { class: 'dim' }, 'recebido'),
+      h('pre', {}, c.raw || '(nada)')));
+  }
+}
+function renderCalls() {
+  $('#k-tools').textContent = calls.reduce((s, c) => s + c.tools, 0);
+  $('#k-tfail').textContent = calls.reduce((s, c) => s + c.toolBad, 0);
+  const n = calls.length, ok = calls.filter((c) => c.ok);
+  const avg = (f) => (ok.length ? Math.round(ok.reduce((s, c) => s + f(c), 0) / ok.length) + ' ms' : '-');
+  $('#k-n').textContent = n + (n - ok.length ? ' (' + (n - ok.length) + ' erro)' : '');
+  $('#k-ttft').textContent = avg((c) => c.ttft);
+  $('#k-total').textContent = avg((c) => c.total);
+  const last = calls.slice(-20), max = Math.max(1, ...last.map((c) => c.total));
+  const pts = last.map((c, i) => (last.length < 2 ? 0 : (i * 200) / (last.length - 1)) + ',' + (38 - (c.total / max) * 36)).join(' ');
+  const svg = $('#spark'); svg.replaceChildren();
+  const line = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+  line.setAttribute('points', pts); line.setAttribute('fill', 'none');
+  line.setAttribute('stroke', 'currentColor'); line.setAttribute('stroke-width', '2'); svg.append(line);
+}
+function addMsg(who) {
+  const m = h('div', { class: 'msg ' + who });
+  $('#log').append(m); $('#log').scrollTop = 1e9; return m;
+}
+async function send(text) {
+  speechSynthesis.cancel();
+  addMsg('user').textContent = text;
+  const bubble = addMsg('agent');
+  const why = h('div', { class: 'why' }), chips = h('div', {}), out = h('div', {});
+  bubble.append(why, chips, out);
+  const target = $('#target').value, agent = $('#agent').value;
+  const url = target === 'query' ? '/query' : '/sessions/' + target + '/turns';
+  const body = target === 'query' ? { agent, query: text } : { text };
+  const t0 = performance.now(); let ttft = null, ok = true, tools = 0, toolBad = 0;
+  const rec = { when: new Date().toLocaleTimeString(), method: 'POST', url, body, status: null, ms: null, raw: '' };
+  raws.push(rec); if (raws.length > 30) raws.shift();
+  busy = true; $('#chat-state').textContent = 'respondendo…'; $('#send').disabled = true;
+  try {
+    const res = await api(url, { method: 'POST', body: JSON.stringify(body) });
+    rec.status = res.status;
+    if (!res.ok || !res.body) {
+      const text = await res.text(); rec.raw = text;
+      ok = false; out.className = 'err'; out.textContent = 'HTTP ' + res.status + ' ' + text;
+    }
+    else {
+      const reader = res.body.getReader(), dec = new TextDecoder(); let buf = '';
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const piece = dec.decode(value, { stream: true });
+        rec.raw += piece;
+        buf += piece.replace(/\r\n/g, '\n');
+        let i;
+        while ((i = buf.indexOf('\n\n')) >= 0) {
+          const block = buf.slice(0, i); buf = buf.slice(i + 2);
+          let ev = 'message', data = '';
+          for (const line of block.split('\n')) {
+            if (line.startsWith('event:')) ev = line.slice(6).trim();
+            else if (line.startsWith('data:')) data += line.slice(5).trim();
+          }
+          let d = {}; try { d = JSON.parse(data); } catch (_) { /* a keep-alive */ }
+          if ((ev === 'text' || ev === 'reasoning') && ttft === null) ttft = performance.now() - t0;
+          if (ev === 'text') out.append(d.text || '');
+          else if (ev === 'reasoning') why.append(d.text || '');
+          else if (ev === 'tool') {
+            tools++; if (d.outcome !== 'ran') toolBad++;
+            const secs = ((performance.now() - t0) / 1000).toFixed(1);
+            chips.append(h('div', { class: 'tool ' + d.outcome }, d.name + ' · ' + d.outcome + ' · ' + secs + ' s' + (d.reason ? ' · ' + d.reason : '')));
+          }
+          else if (ev === 'error') { ok = false; out.append(h('div', { class: 'err' }, d.error || 'erro')); }
+          $('#log').scrollTop = 1e9;
+        }
+      }
+    }
+  } catch (e) { ok = false; out.className = 'err'; out.textContent = String(e); rec.raw += '\n[erro de rede] ' + e; }
+  rec.ms = Math.round(performance.now() - t0);
+  calls.push({ ok, ttft: ttft ?? 0, total: performance.now() - t0, tools, toolBad }); renderCalls(); renderRaw();
+  busy = false; $('#chat-state').textContent = ''; $('#send').disabled = false;
+  if (ok && $('#speak').checked && out.textContent) {
+    const u = new SpeechSynthesisUtterance(out.textContent.slice(0, 600)); u.lang = 'pt-BR'; speechSynthesis.speak(u);
+  }
+  poll();
+}
+$('#chat-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const t = $('#msg').value.trim(); if (!t) return;
+  $('#msg').value = ''; send(t);
+});
+$('#msg').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#chat-form').requestSubmit(); }
+});
+poll(); setInterval(poll, 3000); renderCalls();
+</script>
+</body>
+</html>

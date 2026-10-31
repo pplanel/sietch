@@ -23,11 +23,30 @@ use tokio_util::sync::CancellationToken;
 use crate::Transport;
 
 /// The HTTP transport: one listener for every service that chose it. Everything it serves sits
-/// behind its authentication.
+/// behind its authentication, except the paths the daemon declared [public](Http::public).
 #[derive(Debug, Clone)]
 pub struct Http {
     listen: SocketAddr,
     auth: Arc<dyn Auth>,
+    public: Vec<String>,
+}
+
+/// What the authentication decides from: who it accepts and which paths it does not ask about.
+#[derive(Debug)]
+struct Gate {
+    auth: Arc<dyn Auth>,
+    public: Vec<String>,
+}
+
+impl Gate {
+    /// Whether `path` is one of the public paths or sits under one, whole segments only: `/docs`
+    /// opens `/docs` and `/docs/ui.css`, not `/docs-old`.
+    fn is_public(&self, path: &str) -> bool {
+        self.public.iter().any(|public| {
+            path.strip_prefix(public.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
+    }
 }
 
 /// Why the HTTP transport stopped serving.
@@ -51,20 +70,33 @@ impl Http {
     /// The transport listening on `listen`, letting through only the callers `auth` accepts.
     #[must_use]
     pub fn new(listen: SocketAddr, auth: Arc<dyn Auth>) -> Self {
-        Self { listen, auth }
+        Self {
+            listen,
+            auth,
+            public: Vec::new(),
+        }
+    }
+
+    /// Serve `path`, and everything under it, to callers without a token. `path` starts with `/`
+    /// and has no trailing `/`; it matches whole segments, so `/docs` does not open `/docs-old`.
+    #[must_use]
+    pub fn public(mut self, path: impl Into<String>) -> Self {
+        self.public.push(path.into());
+        self
     }
 
     /// The `endpoints` together, behind the authentication: a caller without a bearer token
-    /// `auth` accepts gets a 401 and never reaches them. Two endpoints must not declare the same
-    /// route.
+    /// `auth` accepts gets a 401 and never reaches them, unless the path is [public](Self::public).
+    /// Two endpoints must not declare the same route.
     pub fn router(&self, endpoints: Vec<Router>) -> Router {
+        let gate = Arc::new(Gate {
+            auth: Arc::clone(&self.auth),
+            public: self.public.clone(),
+        });
         endpoints
             .into_iter()
             .fold(Router::new(), Router::merge)
-            .layer(middleware::from_fn_with_state(
-                Arc::clone(&self.auth),
-                authenticate,
-            ))
+            .layer(middleware::from_fn_with_state(gate, authenticate))
     }
 }
 
@@ -95,18 +127,22 @@ impl Transport for Http {
     }
 }
 
-/// Let the request through only when it carries a bearer token `auth` accepts.
+/// Let the request through when its path is public, or when it carries a bearer token the
+/// gate's `auth` accepts.
 async fn authenticate(
-    State(auth): State<Arc<dyn Auth>>,
+    State(gate): State<Arc<Gate>>,
     bearer: Result<TypedHeader<Authorization<Bearer>>, TypedHeaderRejection>,
     request: Request,
     next: Next,
 ) -> Response {
+    if gate.is_public(request.uri().path()) {
+        return next.run(request).await;
+    }
     let TypedHeader(Authorization(bearer)) = match bearer {
         Ok(bearer) => bearer,
         Err(rejection) => return Unauthenticated::NoBearerToken(rejection).into_response(),
     };
-    match auth.authenticate(&Credential::bearer(bearer.token())) {
+    match gate.auth.authenticate(&Credential::bearer(bearer.token())) {
         Ok(()) => next.run(request).await,
         Err(error) => Unauthenticated::Refused(error).into_response(),
     }
