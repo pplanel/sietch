@@ -2,6 +2,12 @@
 
 All notable changes to this workspace will be documented in this file.
 
+## [0.7.0] - 2026-10-31
+
+### Features
+
+- Enable corgi ([`b163058`](https://github.com/org/repo/commit/b1630580bc329deb1ae613297c1812ebf804244e))
+
 ## [0.6.0] - 2026-10-31
 
 ### Features
