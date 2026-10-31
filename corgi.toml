@@ -1,0 +1,12 @@
+corgi_version = "0.1.96"
+
+[env.DUCKDB_LIB_DIR]
+inherit = true
+packages = ["libduckdb-sys"]
+
+[env.DUCKDB_INCLUDE_DIR]
+inherit = true
+packages = ["libduckdb-sys"]
+
+[extra-inputs]
+sietch_daemon = ["src/services/dashboard/index.html"]

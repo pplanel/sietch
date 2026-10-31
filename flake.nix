@@ -60,7 +60,13 @@
         craneLibCoverage = (crane.mkLib pkgs).overrideToolchain rustCoverageToolchain;
 
         # 3. Base workspace source for dependency caching and workspace-wide checks
-        src = craneLib.cleanCargoSource ./.;
+        # Non-Cargo files the crates embed with `include_str!` (the dashboard page);
+        # crane's Cargo-only filters would drop them from the sandbox.
+        embeddedFiles = lib.fileset.fileFilter (file: file.hasExt "html") ./crates;
+        src = lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.union (craneLib.fileset.commonCargoSources ./.) embeddedFiles;
+        };
 
         # crane keys the dependency-only build (`cargoArtifacts`) on the cleaned
         # workspace manifests and Cargo.lock, and `package.version` is one of the
@@ -164,6 +170,7 @@
                 (craneLib.fileset.commonCargoSources ./crates/sietch_storage)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_transport)
                 (craneLib.fileset.commonCargoSources ./crates/test_support)
+                embeddedFiles
               ]
               ++ crateFiles);
           };
