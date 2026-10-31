@@ -5,5 +5,5 @@
 mod http;
 mod transport;
 
-pub use http::{Http, HttpError};
+pub use http::{Http, HttpError, HttpRoutes, MountError, Mounted, Routes};
 pub use transport::Transport;

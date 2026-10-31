@@ -14,8 +14,9 @@ serde_json = { workspace = true }
 sietch_auth = { workspace = true }
 sietch_common = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["net"] }
+tokio = { workspace = true, features = ["net", "sync"] }
 tokio-util = { workspace = true }
+tower = { workspace = true }
 tracing = { workspace = true }
 my-workspace-hack.workspace = true
 
@@ -24,7 +25,6 @@ anyhow = { workspace = true }
 http-body-util = { workspace = true }
 secrecy = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt"] }
-tower = { workspace = true }
 
 [lints]
 workspace = true
