@@ -51,7 +51,8 @@ jobs:
             exit 0
           fi
 
-          echo "Bumping workspace to v$VERSION..."
+          # VERSION already carries the tag prefix (`tag_prefix = "v"` in cog.toml)
+          echo "Bumping workspace to $VERSION..."
           nix develop --command cog bump --auto
 
           # cog only commits and tags locally; publish both so the release tag
@@ -70,12 +71,13 @@ jobs:
           nix build .#default -L
 
           # The runner is a Mac, so name the archive after what it actually built
-          SYSTEM=$(nix eval --impure --raw --expr builtins.currentSystem)
-          ARCHIVE="sietch-v${VERSION}-${SYSTEM}.tar.gz"
+          # `nix eval --impure` reads ~/.nix-defexpr, which the runner user can't access
+          SYSTEM=$(nix config show system)
+          ARCHIVE="sietch-${VERSION}-${SYSTEM}.tar.gz"
           tar -czvf "$ARCHIVE" -C result/bin .
 
           nix develop --command git cliff --latest --strip all > RELEASE_NOTES.md
 
-          gh release create "v${VERSION}" "$ARCHIVE" \
-            --title "v${VERSION}" \
+          gh release create "${VERSION}" "$ARCHIVE" \
+            --title "${VERSION}" \
             --notes-file RELEASE_NOTES.md
