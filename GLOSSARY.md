@@ -116,13 +116,16 @@ A single sietch executable: a runtime kernel that supervises the services regist
 A core module: it does one thing only, a client never uses it on its own, and it exists to be composed into services. A transport is a primitive.
 
 **Service**:
-A composition of primitives that delivers one business rule and registers in the daemon to run. The daemon starts it, stops it and polls its health. Everything the system runs is a service of the daemon, except LeaseD.
+A composition of primitives that delivers one business rule and registers in the daemon to run. The supervisor starts it, stops it and keeps its health. Everything the system runs is a service of the daemon, except LeaseD. The service is the base trait: what every service has (its mode, its logging) is a method with a default; what only some have (being reached over HTTP) is a supertrait over it, and the service is registered as the matching kind.
 
 **Registry**:
-Where the services are registered, by the configuration or by Pedro. A service enters it by implementing the trait the registry requires.
+Where the services are registered, by the daemon, by Pedro or by another service, each as a serializable spec the registry turns into the service. It holds what is registered and how each runs, links each to its place in the runtime state, and gives the plan from what runs to what is registered. It runs nothing and knows no transport.
+
+**Supervisor**:
+What runs the registry's plan: it starts and stops the services and the transports they need, keeps their health, and records how each runs back in the registry.
 
 **Transport**:
-The primitive that carries a service's communication (HTTP, gRPC and others). Each service chooses the transports that fit it, and several run at once. It holds no logic of its own.
+The primitive that carries a service's communication (HTTP, gRPC and others). Each transport offers a base service that the services reached through it mount on while they run; the supervisor starts it when a service needs it. It holds no logic of its own.
 
 **Role**:
 The function a daemon serves at a given moment: principal or follower. It is a value the services route by, and it follows from who holds the lease.

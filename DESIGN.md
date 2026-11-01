@@ -92,7 +92,7 @@ flowchart LR
 
 | Module | Responsibility | Boundary (trait) | Source |
 |---|---|---|---|
-| Daemon kernel | Receives the config, starts the logging, runs the services registered in it (start in order, stop in reverse) and polls their health. The services are modules of the daemon crate, which therefore brings most of the dependencies; the kernel itself names no transport. | `Service` | ADR 0011 |
+| Daemon kernel | Receives the config and starts the logging. The **Registry** holds the registered services (as serializable specs) and their place in the runtime state (`services/<id>/spec`, `lifecycle`, `data`), runs nothing and knows no transport; its pure plan says what to stop and start, and with which transports. The **Supervisor** follows the plan (stop first, then start in order, each once the one before is ready), runs each service as its mode says (long running, task, every), starts the HTTP transport's base service and mounts the services' routes, keeps the health, and records each lifecycle change in the registry. Services may register services. A follower converges to the leader's specs. The services are modules of the daemon crate, which therefore brings most of the dependencies. | `Service`, `HttpService`, `ServiceKind` | ADR 0011 |
 | Transports | A primitive, modules of `sietch_transport`: HTTP with SSE and gRPC, others later. Each service chooses its transports, and several run at once. HTTP shares one listener and each service declares its prefix; gRPC is one server where the services register. A transport mounts a `tower::Service` and holds no logic. | — | [D] 21, 24; ADR 0011 |
 | Authentication | Who may call the API. | `Auth` | [D] 29 |
 | Agents | Free agents and sessions; who opens and who closes. | — | [D] 14, 26, 30, 32 |
