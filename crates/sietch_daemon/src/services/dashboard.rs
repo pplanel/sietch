@@ -1,20 +1,19 @@
 //! The Dashboard service: one page where Pedro sees the daemon and talks to it.
 //!
 //! Over HTTP, `GET /dashboard` is a single HTML page, embedded in the binary: no dependency and no
-//! script from elsewhere. It is served without the bearer token
-//! ([`DashboardService::PUBLIC_PATHS`]), because a browser cannot send a header when it opens a
-//! page. The page asks for the token, keeps it for the tab only, and sends it on every call it
-//! makes to the other services, so it shows and does nothing that the token would not allow.
+//! script from elsewhere. It is a public route, served without the bearer token, because a
+//! browser cannot send a header when it opens a page. The page asks for the token, keeps it for
+//! the tab only, and sends it on every call it makes to the other services, so it shows and does
+//! nothing that the token would not allow.
 //!
-//! `GET /state` is the runtime state, serialized, for the page's State tab. It sits outside
-//! `/dashboard` on purpose: a public path opens everything under it, so the state stays behind the
-//! bearer token.
+//! `GET /state` is the runtime state, serialized, for the page's State tab: a protected route,
+//! behind the bearer token.
 
 use axum::{Json, Router, http::header, response::Html, routing::get};
 use sietch_state::State;
-use sietch_transport::Http;
+use sietch_transport::HttpRoutes;
 
-use crate::Service;
+use crate::{HttpService, Service, ServiceSpec};
 
 /// The page, with its style and script.
 const PAGE: &str = include_str!("dashboard/index.html");
@@ -31,11 +30,6 @@ pub struct DashboardService {
 }
 
 impl DashboardService {
-    /// The paths this service serves without the bearer token, for the daemon to declare public
-    /// on the HTTP transport. A public path opens everything under it, so no route of any service
-    /// may sit under `/dashboard`.
-    pub const PUBLIC_PATHS: [&'static str; 1] = ["/dashboard"];
-
     /// The service, showing `state`.
     #[must_use]
     pub const fn new(state: State) -> Self {
@@ -44,25 +38,27 @@ impl DashboardService {
 }
 
 impl Service for DashboardService {
-    type Transport = Http;
+    type Spec = ServiceSpec;
 
     fn name(&self) -> &'static str {
         "dashboard"
     }
+}
 
-    fn endpoint(&self) -> Router {
+impl HttpService for DashboardService {
+    fn routes(&self) -> HttpRoutes {
         let state = self.state.clone();
-        Router::new()
-            .route(
-                "/dashboard",
-                get(|| async { ([(header::CONTENT_SECURITY_POLICY, POLICY)], Html(PAGE)) }),
-            )
-            .route(
-                "/state",
-                get(move || {
-                    let state = state.clone();
-                    async move { Json(state.snapshot().view()) }
-                }),
-            )
+        let page = Router::new().route(
+            "/dashboard",
+            get(|| async { ([(header::CONTENT_SECURITY_POLICY, POLICY)], Html(PAGE)) }),
+        );
+        let snapshot = Router::new().route(
+            "/state",
+            get(move || {
+                let state = state.clone();
+                async move { Json(state.snapshot().view()) }
+            }),
+        );
+        HttpRoutes::protected(snapshot).with_public(page)
     }
 }

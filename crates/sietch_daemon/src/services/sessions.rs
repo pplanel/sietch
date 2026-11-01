@@ -12,6 +12,9 @@
 //! - `POST /sessions/{id}/end` confirms the end: 409 before its agent proposes it, 403 for a
 //!   session Pedro did not open.
 //! - `GET /costs/{agent}` is what the agent's sessions have cost, open and closed.
+//!
+//! What Pedro writes in a session reaches its logs only redacted, through the service's own
+//! [`Logging`](crate::Logging).
 
 use std::path::{Path as FsPath, PathBuf};
 
@@ -26,44 +29,84 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sietch_agents::{Objective, Opener, Query, Session, SessionError, Sessions, Stage};
 use sietch_common::{AgentId, SessionId, Timestamp, error_chain};
-use sietch_transport::Http;
+use sietch_transport::HttpRoutes;
+use tokio_util::sync::CancellationToken;
 
 use super::{
     Served,
     chat::{failure, streamed},
 };
-use crate::Service;
+use crate::{Health, HttpService, Logging, Service, ServiceContext, ServiceError, ServiceSpec};
 
 /// Serves the sessions to Pedro.
 #[derive(Debug, Clone)]
 pub struct SessionsService {
     sessions: Sessions,
     served: Served,
+    logging: Logging,
+    /// Fires when the service stops, ending the turns it is streaming.
+    stopping: CancellationToken,
 }
 
 impl SessionsService {
-    /// The service over `sessions`, opening them only for the `served` agents.
+    /// The fields whose values a session's logs never show: what Pedro and the agent wrote.
+    pub const REDACTED: &'static [&'static str] = &["text", "objective", "summary", "query"];
+
+    /// The service over `sessions`, opening them only for the `served` agents, logging to the
+    /// daemon's logger.
     #[must_use]
-    pub const fn new(sessions: Sessions, served: Served) -> Self {
-        Self { sessions, served }
+    pub fn new(sessions: Sessions, served: Served) -> Self {
+        Self {
+            sessions,
+            served,
+            logging: Logging::daemon(),
+            stopping: CancellationToken::new(),
+        }
+    }
+
+    /// This service, logging to `logging`: in the daemon, one that redacts
+    /// [`REDACTED`](Self::REDACTED).
+    #[must_use]
+    pub fn with_logging(mut self, logging: Logging) -> Self {
+        self.logging = logging;
+        self
     }
 }
 
 impl Service for SessionsService {
-    type Transport = Http;
+    type Spec = ServiceSpec;
 
     fn name(&self) -> &'static str {
         "sessions"
     }
 
-    fn endpoint(&self) -> Router {
-        Router::new()
-            .route("/sessions", post(open).get(list))
-            .route("/sessions/{id}", get(show))
-            .route("/sessions/{id}/turns", post(turn))
-            .route("/sessions/{id}/end", post(end))
-            .route("/costs/{agent}", get(cost))
-            .with_state(self.clone())
+    fn logging(&self) -> Logging {
+        self.logging.clone()
+    }
+
+    async fn run(
+        &self,
+        cx: ServiceContext<ServiceSpec>,
+        cancel: CancellationToken,
+    ) -> Result<(), ServiceError> {
+        cx.reporter.ready();
+        cx.reporter.report_until(&Health::up(), &cancel).await;
+        self.stopping.cancel();
+        Ok(())
+    }
+}
+
+impl HttpService for SessionsService {
+    fn routes(&self) -> HttpRoutes {
+        HttpRoutes::protected(
+            Router::new()
+                .route("/sessions", post(open).get(list))
+                .route("/sessions/{id}", get(show))
+                .route("/sessions/{id}/turns", post(turn))
+                .route("/sessions/{id}/end", post(end))
+                .route("/costs/{agent}", get(cost))
+                .with_state(self.clone()),
+        )
     }
 }
 
@@ -183,7 +226,7 @@ async fn turn(
         Err(error) => Err(error),
     };
     match started {
-        Ok(turn) => streamed(turn),
+        Ok(turn) => streamed(turn, &service.stopping),
         Err(error) => session_failure(&error),
     }
 }

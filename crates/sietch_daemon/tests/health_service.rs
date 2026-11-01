@@ -1,5 +1,5 @@
 //! The Health service, driven through the HTTP transport's router: `/health` shows the aggregate
-//! of the registered services.
+//! of the running services.
 
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
@@ -8,12 +8,14 @@ use axum::{
     http::{Request, StatusCode, header},
 };
 use http_body_util::BodyExt;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sietch_auth::InMemoryAuth;
 use sietch_daemon::{
-    Health, HealthService, HealthView, Registry, Service, ServiceError, SupervisionPolicy,
-    Supervisor,
+    Health, HealthService, HealthView, HttpService as _, Registry, Service, ServiceContext,
+    ServiceError, ServiceKind, SupervisionPolicy, Supervisor,
 };
+use sietch_state::State;
 use sietch_transport::Http;
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt as _;
@@ -24,56 +26,71 @@ const POLICY: SupervisionPolicy = SupervisionPolicy {
     ready_timeout: Duration::from_secs(10),
 };
 
+/// The fixed services' names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum Name {
+    A,
+    B,
+}
+
 /// A service that is ready at once and always reports `health`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Fixed {
-    name: &'static str,
+    name: Name,
     health: Health,
 }
 
 impl Service for Fixed {
-    type Transport = ();
+    type Spec = Self;
 
     fn name(&self) -> &'static str {
-        self.name
+        match self.name {
+            Name::A => "a",
+            Name::B => "b",
+        }
     }
-
-    fn endpoint(&self) {}
 
     async fn run(
         &self,
-        supervisor: Supervisor,
+        cx: ServiceContext<Self>,
         cancel: CancellationToken,
     ) -> Result<(), ServiceError> {
-        supervisor.ready();
-        supervisor.report_until(&self.health, &cancel).await;
+        cx.reporter.ready();
+        cx.reporter.report_until(&self.health, &cancel).await;
         Ok(())
     }
 }
 
-/// Run a registry of `services` long enough for a few health readings, and return its health.
+/// Supervise `services` long enough for a few health readings, and return their health.
 async fn checked(services: Vec<Fixed>) -> anyhow::Result<HealthView> {
-    let mut registry = Registry::new(POLICY);
-    for service in services {
-        registry.register(service)?;
-    }
-    let health = registry.health();
-    tokio::spawn(registry.run(std::future::pending()));
+    let state = State::start();
+    let registry = Registry::boot(
+        |fixed: &Fixed| ServiceKind::internal(fixed.clone()),
+        state.clone(),
+        services,
+    )
+    .await?;
+    let supervisor = Supervisor::new(POLICY, http());
+    let health = supervisor.health();
+    tokio::spawn(supervisor.run(registry, state, std::future::pending()));
     tokio::time::sleep(POLICY.heartbeat * 3).await;
     Ok(health)
 }
 
-async fn get_health(view: HealthView) -> anyhow::Result<(StatusCode, Value)> {
-    let http = Http::new(
+fn http() -> Http {
+    Http::new(
         SocketAddr::from(([127, 0, 0, 1], 0)),
         Arc::new(InMemoryAuth::accepting_all()),
-    );
+    )
+}
+
+async fn get_health(view: HealthView) -> anyhow::Result<(StatusCode, Value)> {
+    let http = http();
+    let _mounted = http.routes().mount(HealthService::new(view).routes())?;
     let request = Request::get("/health")
         .header(header::AUTHORIZATION, "Bearer any")
         .body(Body::empty())?;
-    let response = http
-        .router(vec![HealthService::new(view).endpoint()])
-        .oneshot(request)
-        .await?;
+    let response = http.dispatcher().oneshot(request).await?;
     let status = response.status();
     let bytes = response.into_body().collect().await?.to_bytes();
     Ok((status, serde_json::from_slice(&bytes)?))
@@ -83,11 +100,11 @@ async fn get_health(view: HealthView) -> anyhow::Result<(StatusCode, Value)> {
 async fn nothing_down_answers_ok_with_each_service() -> anyhow::Result<()> {
     let view = checked(vec![
         Fixed {
-            name: "a",
+            name: Name::A,
             health: Health::up(),
         },
         Fixed {
-            name: "b",
+            name: Name::B,
             health: Health::degraded("slow disk"),
         },
     ])
@@ -99,8 +116,8 @@ async fn nothing_down_answers_ok_with_each_service() -> anyhow::Result<()> {
         json!({
             "status": "degraded",
             "services": [
-                {"name": "a", "status": "up"},
-                {"name": "b", "status": "degraded", "reason": "slow disk"},
+                {"name": "a#1", "status": "up"},
+                {"name": "b#1", "status": "degraded", "reason": "slow disk"},
             ],
         })
     );
@@ -110,7 +127,7 @@ async fn nothing_down_answers_ok_with_each_service() -> anyhow::Result<()> {
 #[tokio::test(start_paused = true)]
 async fn a_service_down_answers_service_unavailable() -> anyhow::Result<()> {
     let view = checked(vec![Fixed {
-        name: "a",
+        name: Name::A,
         health: Health::down("no disk"),
     }])
     .await?;
@@ -121,7 +138,7 @@ async fn a_service_down_answers_service_unavailable() -> anyhow::Result<()> {
         json!({
             "status": "down",
             "services": [
-                {"name": "a", "status": "down", "reason": "no disk"},
+                {"name": "a#1", "status": "down", "reason": "no disk"},
             ],
         })
     );

@@ -12,9 +12,9 @@ use axum::{
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sietch_auth::{Auth, InMemoryAuth};
-use sietch_daemon::{DashboardService, Service};
+use sietch_daemon::{DashboardService, HttpService as _};
 use sietch_state::{Expected, Key, State};
-use sietch_transport::Http;
+use sietch_transport::{Http, HttpRoutes};
 use tower::ServiceExt as _;
 
 async fn get_with(
@@ -23,18 +23,15 @@ async fn get_with(
     token: Option<&str>,
     uri: &str,
 ) -> anyhow::Result<Response> {
-    let http = DashboardService::PUBLIC_PATHS.into_iter().fold(
-        Http::new(SocketAddr::from(([127, 0, 0, 1], 0)), Arc::new(auth)),
-        Http::public,
-    );
+    let http = Http::new(SocketAddr::from(([127, 0, 0, 1], 0)), Arc::new(auth));
     let other = axum::Router::new().route("/health", get(|| async { "up" }));
     let mut request = Request::get(uri);
     if let Some(token) = token {
         request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
     }
     let request = request.body(Body::empty())?;
-    Ok(http
-        .router(vec![DashboardService::new(state).endpoint(), other])
+    let _other = http.routes().mount(HttpRoutes::protected(other))?;
+    Ok(serve(&http, DashboardService::new(state).routes())?
         .oneshot(request)
         .await?)
 }
@@ -92,4 +89,10 @@ async fn the_api_beside_the_page_still_asks_for_the_token() -> anyhow::Result<()
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{uri}");
     }
     Ok(())
+}
+
+/// `routes` mounted on `http`, served by the router returned; they stay mounted while it lives.
+fn serve(http: &Http, routes: HttpRoutes) -> anyhow::Result<axum::Router> {
+    let mounted = Arc::new(http.routes().mount(routes)?);
+    Ok(http.dispatcher().layer(axum::Extension(mounted)))
 }

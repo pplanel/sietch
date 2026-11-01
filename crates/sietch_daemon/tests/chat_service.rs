@@ -1,7 +1,7 @@
 //! The Chat service, driven through the HTTP transport's router with in-memory implementations
 //! behind it: `POST /query` reaches the free agent only for an authenticated caller.
 
-use std::{net::SocketAddr, sync::Arc};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -9,19 +9,25 @@ use axum::{
     http::{Request, StatusCode, header},
     response::Response,
 };
+use futures::{StreamExt as _, stream};
 use http_body_util::BodyExt;
 use secrecy::SecretString;
 use sietch_agents::FreeAgent;
 use sietch_auth::{Auth, InMemoryAuth, TokenAuth};
 use sietch_common::{AgentId, FixedClock, Timestamp};
 use sietch_context::Context;
-use sietch_daemon::{ChatService, Served, Service as _};
+use sietch_daemon::{
+    ChatService, HttpService as _, Registry, Served, ServiceKind, ServiceSpec, SupervisionPolicy,
+    Supervisor,
+};
 use sietch_history::{HistoryEvent, InMemoryHistory};
 use sietch_model::{
-    CallReport, ModelError, ModelEvent, ModelId, ModelRequest, ScriptedModel, Usage,
+    CallReport, ModelError, ModelEvent, ModelId, ModelProvider, ModelRequest, ModelStream,
+    ScriptedModel, Usage,
 };
 use sietch_observability::{InMemoryLedger, Observability};
-use sietch_transport::Http;
+use sietch_state::State;
+use sietch_transport::{Http, HttpRoutes};
 use tower::ServiceExt;
 
 const ASK_HI: &str = r#"{"agent": "liet", "query": "Hi"}"#;
@@ -80,8 +86,10 @@ async fn world_serving(
         model,
         history,
         ledger,
-        router: Http::new(SocketAddr::from(([127, 0, 0, 1], 0)), Arc::new(auth))
-            .router(vec![ChatService::new(agent, served).endpoint()]),
+        router: serve(
+            &Http::new(SocketAddr::from(([127, 0, 0, 1], 0)), Arc::new(auth)),
+            ChatService::new(agent, served).routes(),
+        )?,
     })
 }
 
@@ -300,5 +308,81 @@ async fn an_agent_without_an_identity_is_not_served() -> anyhow::Result<()> {
 
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     assert_eq!(world.model.requests(), vec![]);
+    Ok(())
+}
+
+/// `routes` mounted on `http`, served by the router returned; they stay mounted while it lives.
+fn serve(http: &Http, routes: HttpRoutes) -> anyhow::Result<Router> {
+    let mounted = Arc::new(http.routes().mount(routes)?);
+    Ok(http.dispatcher().layer(axum::Extension(mounted)))
+}
+
+/// A model that says one word, then never finishes.
+#[derive(Debug)]
+struct Hanging;
+
+impl ModelProvider for Hanging {
+    fn stream(&self, _request: ModelRequest) -> ModelStream {
+        stream::iter([Ok(ModelEvent::Text("Hel".into()))])
+            .chain(stream::pending())
+            .boxed()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn stopping_the_service_ends_the_answers_it_is_streaming() -> anyhow::Result<()> {
+    let identity = test_support::identity(&[(AgentId::Liet, "I am Liet.")], &[]).await?;
+    let served = Served::resolve(&identity, None).await?;
+    let agent = FreeAgent::new(
+        Context::new(identity),
+        Arc::new(Hanging),
+        Arc::new(InMemoryHistory::default()),
+        Observability::new(test_support::prices()?, Arc::new(InMemoryLedger::default())),
+        Arc::new(FixedClock::at(Timestamp::from_unix_millis(0))),
+    );
+    let chat = ChatService::new(agent, served);
+    let state = State::start();
+    let registry = Registry::boot(
+        move |_: &ServiceSpec| ServiceKind::http(chat.clone()),
+        state.clone(),
+        vec![ServiceSpec::Chat],
+    )
+    .await?;
+    let http = Http::new(
+        SocketAddr::from(([127, 0, 0, 1], 0)),
+        Arc::new(InMemoryAuth::accepting_all()),
+    );
+    let supervisor = Supervisor::new(SupervisionPolicy::default(), http.clone());
+    tokio::spawn(supervisor.run(registry.clone(), state, std::future::pending()));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    let request = Request::post("/query")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, "Bearer any")
+        .body(Body::from(ASK_HI))?;
+    let response = http.dispatcher().oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut answer = response.into_body();
+    let mut seen = String::new();
+    while !seen.contains("Hel") {
+        let frame = answer
+            .frame()
+            .await
+            .ok_or_else(|| anyhow::anyhow!("the stream ended before the first word"))??;
+        if let Ok(data) = frame.into_data() {
+            seen.push_str(&String::from_utf8_lossy(&data));
+        }
+    }
+
+    let chat = registry
+        .snapshot()
+        .entries()
+        .first()
+        .map(|entry| entry.id.clone())
+        .ok_or_else(|| anyhow::anyhow!("the chat is not registered"))?;
+    registry.deregister(&chat).await?;
+
+    // The model never finishes: only the service stopping ends the stream.
+    tokio::time::timeout(Duration::from_secs(30), answer.collect()).await??;
     Ok(())
 }

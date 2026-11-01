@@ -16,9 +16,9 @@ use serde::Deserialize;
 use serde_json::json;
 use sietch_approvals::{ApprovalError, ApprovalId, Approvals};
 use sietch_common::error_chain;
-use sietch_transport::Http;
+use sietch_transport::HttpRoutes;
 
-use crate::Service;
+use crate::{HttpService, Service, ServiceSpec};
 
 /// Serves the approval queue to Pedro.
 #[derive(Debug, Clone)]
@@ -35,17 +35,21 @@ impl ApprovalsService {
 }
 
 impl Service for ApprovalsService {
-    type Transport = Http;
+    type Spec = ServiceSpec;
 
     fn name(&self) -> &'static str {
         "approvals"
     }
+}
 
-    fn endpoint(&self) -> Router {
-        Router::new()
-            .route("/approvals", get(list))
-            .route("/approvals/{id}", post(answer))
-            .with_state(self.approvals.clone())
+impl HttpService for ApprovalsService {
+    fn routes(&self) -> HttpRoutes {
+        HttpRoutes::protected(
+            Router::new()
+                .route("/approvals", get(list))
+                .route("/approvals/{id}", post(answer))
+                .with_state(self.approvals.clone()),
+        )
     }
 }
 

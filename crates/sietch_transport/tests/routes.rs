@@ -74,8 +74,19 @@ async fn a_protected_route_refuses_a_caller_without_a_token() -> anyhow::Result<
     for token in [None, Some("nope")] {
         let response = call(&served, "/ping", token).await?;
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{token:?}");
+        assert_eq!(
+            response.headers().get(header::WWW_AUTHENTICATE),
+            Some(&"Bearer".parse()?)
+        );
         assert_eq!(body(response).await?, r#"{"error":"unauthenticated"}"#);
     }
+    // A header that is not a bearer token gets the same refusal.
+    let request = Request::get("/ping")
+        .header(header::AUTHORIZATION, "Basic Zm9vOmJhcg==")
+        .body(Body::empty())?;
+    let response = served.clone().oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(body(response).await?, r#"{"error":"unauthenticated"}"#);
     Ok(())
 }
 

@@ -18,10 +18,10 @@ use sietch_approvals::{ApprovalError, ApprovalId, Approvals, Kind, Status};
 use sietch_common::error_chain;
 use sietch_guardrails::{Base, Guardrails, ProjectRule, Replica};
 use sietch_state::{Expected, Key, KeyError, State, StateError};
-use sietch_transport::Http;
+use sietch_transport::HttpRoutes;
 use tokio_util::sync::CancellationToken;
 
-use crate::{Health, Service, ServiceError, Supervisor};
+use crate::{Health, HttpService, Service, ServiceContext, ServiceError, ServiceSpec};
 
 const BASE: &str = "guardrails/base";
 const PROJECTS: &str = "guardrails/projects";
@@ -171,29 +171,34 @@ impl GuardrailsService {
     }
 }
 
+impl HttpService for GuardrailsService {
+    fn routes(&self) -> HttpRoutes {
+        HttpRoutes::protected(
+            Router::new()
+                .route("/guardrails", get(show).put(replace))
+                .route("/guardrails/projects", post(propose))
+                .with_state(self.clone()),
+        )
+    }
+}
+
 impl Service for GuardrailsService {
-    type Transport = Http;
+    type Spec = ServiceSpec;
 
     fn name(&self) -> &'static str {
         "guardrails"
     }
 
-    fn endpoint(&self) -> Router {
-        Router::new()
-            .route("/guardrails", get(show).put(replace))
-            .route("/guardrails/projects", post(propose))
-            .with_state(self.clone())
-    }
-
     async fn run(
         &self,
-        supervisor: Supervisor,
+        cx: ServiceContext<ServiceSpec>,
         cancel: CancellationToken,
     ) -> Result<(), ServiceError> {
+        let reporter = cx.reporter;
         self.sync().await.map_err(ServiceError::new)?;
-        supervisor.ready();
+        reporter.ready();
         let mut changes = self.state.clone();
-        let mut beats = tokio::time::interval(supervisor.heartbeat());
+        let mut beats = tokio::time::interval(reporter.heartbeat());
         let mut health = Health::up();
         loop {
             tokio::select! {
@@ -207,9 +212,9 @@ impl Service for GuardrailsService {
                             Health::degraded("the replica could not be synced")
                         }
                     };
-                    supervisor.health(health.clone());
+                    reporter.health(health.clone());
                 }
-                _ = beats.tick() => supervisor.health(health.clone()),
+                _ = beats.tick() => reporter.health(health.clone()),
             }
         }
     }

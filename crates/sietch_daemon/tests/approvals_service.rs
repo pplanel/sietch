@@ -12,17 +12,23 @@ use serde_json::{Value, json};
 use sietch_approvals::{Answer, Approvals, InMemoryNotifier};
 use sietch_auth::InMemoryAuth;
 use sietch_common::{AgentId, FixedClock, Timestamp};
-use sietch_daemon::{ApprovalsService, Service as _};
+use sietch_daemon::{ApprovalsService, HttpService as _};
 use sietch_state::State;
-use sietch_transport::Http;
+use sietch_transport::{Http, HttpRoutes};
 use tower::ServiceExt as _;
 
-fn router(approvals: &Approvals) -> Router {
-    Http::new(
+fn router(approvals: &Approvals) -> anyhow::Result<Router> {
+    let http = Http::new(
         SocketAddr::from(([127, 0, 0, 1], 0)),
         Arc::new(InMemoryAuth::accepting_all()),
-    )
-    .router(vec![ApprovalsService::new(approvals.clone()).endpoint()])
+    );
+    serve(&http, ApprovalsService::new(approvals.clone()).routes())
+}
+
+/// `routes` mounted on `http`, served by the router returned; they stay mounted while it lives.
+fn serve(http: &Http, routes: HttpRoutes) -> anyhow::Result<Router> {
+    let mounted = Arc::new(http.routes().mount(routes)?);
+    Ok(http.dispatcher().layer(axum::Extension(mounted)))
 }
 
 async fn send(router: &Router, request: Request<Body>) -> anyhow::Result<(StatusCode, Value)> {
@@ -53,7 +59,7 @@ async fn pedro_lists_and_answers_what_waits_for_him() -> anyhow::Result<()> {
         Arc::new(FixedClock::at(Timestamp::from_unix_millis(0))),
         Duration::from_secs(60),
     );
-    let router = router(&approvals);
+    let router = router(&approvals)?;
     let asker = approvals.clone();
     let asking = tokio::spawn(async move {
         asker
@@ -110,7 +116,7 @@ async fn an_approval_nobody_waits_for_cannot_be_answered() -> anyhow::Result<()>
         Arc::new(FixedClock::at(Timestamp::from_unix_millis(0))),
         Duration::from_millis(1),
     );
-    let router = router(&approvals);
+    let router = router(&approvals)?;
     let answer = approvals
         .ask(
             AgentId::Liet,

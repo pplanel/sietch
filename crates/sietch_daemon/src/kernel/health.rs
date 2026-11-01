@@ -1,8 +1,8 @@
-//! The health of the registered services, as the registry last saw it.
+//! The health of the running services and transports, as the supervisor last saw it.
 
 use tokio::sync::watch;
 
-use crate::{Health, Status};
+use super::{Health, Status};
 
 /// The answer of every registered service in one round of checks.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -35,19 +35,19 @@ impl HealthReport {
 /// One service's health.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServiceHealth {
-    name: &'static str,
+    name: String,
     health: Health,
 }
 
 impl ServiceHealth {
-    pub(crate) const fn new(name: &'static str, health: Health) -> Self {
+    pub(crate) const fn new(name: String, health: Health) -> Self {
         Self { name, health }
     }
 
-    /// The service's name.
+    /// The service's id, or the transport's name.
     #[must_use]
-    pub const fn name(&self) -> &'static str {
-        self.name
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     /// The service's health.
@@ -57,7 +57,7 @@ impl ServiceHealth {
     }
 }
 
-/// A view of the latest [`HealthReport`], kept current by the registry.
+/// A view of the latest [`HealthReport`], kept current by the supervisor.
 #[derive(Debug, Clone)]
 pub struct HealthView(watch::Receiver<HealthReport>);
 

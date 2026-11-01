@@ -15,14 +15,13 @@ use sietch_approvals::{ApprovalId, Approvals, InMemoryNotifier};
 use sietch_auth::InMemoryAuth;
 use sietch_common::{FixedClock, Timestamp};
 use sietch_daemon::{
-    GuardrailsService, Health, Registry, Service, ServiceError, ServiceHealth, SupervisionPolicy,
-    Supervisor,
+    GuardrailsService, Health, HttpService as _, Registry, ServiceHealth, ServiceKind, ServiceSpec,
+    SupervisionPolicy, Supervisor,
 };
 use sietch_guardrails::{Action, Base, Decision, Replica};
 use sietch_state::{Durable, DurableError, Expected, InMemoryDurable, Key, Loaded, State, Version};
 use sietch_storage::StorageError;
-use sietch_transport::Http;
-use tokio_util::sync::CancellationToken;
+use sietch_transport::{Http, HttpRoutes};
 use tower::ServiceExt as _;
 
 struct World {
@@ -48,11 +47,11 @@ async fn world_on(state: State) -> anyhow::Result<World> {
     let service = GuardrailsService::new(state.clone(), approvals.clone(), replica.clone());
     service.seed(&Base::default()).await?;
     service.sync().await?;
-    let router = Http::new(
+    let http = Http::new(
         SocketAddr::from(([127, 0, 0, 1], 0)),
         Arc::new(InMemoryAuth::accepting_all()),
-    )
-    .router(vec![service.endpoint()]);
+    );
+    let router = serve(&http, service.routes())?;
     Ok(World {
         state,
         service,
@@ -271,40 +270,32 @@ const POLICY: SupervisionPolicy = SupervisionPolicy {
     ready_timeout: Duration::from_secs(10),
 };
 
-/// The Guardrails service, supervised without serving its endpoint.
-struct Unserved(GuardrailsService);
-
-impl Service for Unserved {
-    type Transport = ();
-
-    fn name(&self) -> &'static str {
-        self.0.name()
-    }
-
-    fn endpoint(&self) {}
-
-    async fn run(
-        &self,
-        supervisor: Supervisor,
-        cancel: CancellationToken,
-    ) -> Result<(), ServiceError> {
-        self.0.run(supervisor, cancel).await
-    }
-}
-
 #[tokio::test(start_paused = true)]
 async fn a_failed_sync_stays_degraded_across_heartbeats() -> anyhow::Result<()> {
     let world = world().await?;
-    let mut registry = Registry::new(POLICY);
-    registry.register(Unserved(world.service.clone()))?;
-    let health = registry.health();
-    tokio::spawn(registry.run(std::future::pending()));
+    // Supervised without its routes: only its run is under test.
+    let service = world.service.clone();
+    let registry = Registry::boot(
+        move |_: &ServiceSpec| ServiceKind::internal(service.clone()),
+        world.state.clone(),
+        vec![ServiceSpec::Guardrails],
+    )
+    .await?;
+    let supervisor = Supervisor::new(
+        POLICY,
+        Http::new(
+            SocketAddr::from(([127, 0, 0, 1], 0)),
+            Arc::new(InMemoryAuth::accepting_all()),
+        ),
+    );
+    let health = supervisor.health();
+    tokio::spawn(supervisor.run(registry, world.state.clone(), std::future::pending()));
     tokio::time::sleep(POLICY.heartbeat * 3).await;
     let guardrails = |report: &sietch_daemon::HealthReport| {
         report
             .services()
             .iter()
-            .find(|service| service.name() == "guardrails")
+            .find(|service| service.name() == "guardrails#1")
             .map(ServiceHealth::health)
             .cloned()
     };
@@ -325,4 +316,10 @@ async fn a_failed_sync_stays_degraded_across_heartbeats() -> anyhow::Result<()> 
         Some(Health::degraded("the replica could not be synced"))
     );
     Ok(())
+}
+
+/// `routes` mounted on `http`, served by the router returned; they stay mounted while it lives.
+fn serve(http: &Http, routes: HttpRoutes) -> anyhow::Result<Router> {
+    let mounted = Arc::new(http.routes().mount(routes)?);
+    Ok(http.dispatcher().layer(axum::Extension(mounted)))
 }

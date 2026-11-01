@@ -1,5 +1,5 @@
-//! HTTP: serves the routes services deliver, on one listener, to the callers the authentication
-//! accepts and to no one else.
+//! HTTP: serves the routes services mount, on one listener: the protected ones to the callers the
+//! authentication accepts and to no one else, the public ones to anyone.
 
 use std::{
     any::Any,
@@ -30,34 +30,18 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 use tower::{ServiceExt as _, util::Oneshot};
 
-use crate::Transport;
-
-/// The HTTP transport: one listener for every service that chose it. Everything it serves sits
-/// behind its authentication, except the paths the daemon declared [public](Http::public).
+/// The HTTP transport: one listener for every service reached over HTTP. A service's protected
+/// routes sit behind the authentication; its public ones do not.
 #[derive(Debug, Clone)]
 pub struct Http {
     listen: SocketAddr,
-    auth: Arc<dyn Auth>,
-    public: Vec<String>,
     routes: Routes,
 }
 
-/// What the authentication decides from: who it accepts and which paths it does not ask about.
+/// What the authentication decides from: who it accepts.
 #[derive(Debug)]
 struct Gate {
     auth: Arc<dyn Auth>,
-    public: Vec<String>,
-}
-
-impl Gate {
-    /// Whether `path` is one of the public paths or sits under one, whole segments only: `/docs`
-    /// opens `/docs` and `/docs/ui.css`, not `/docs-old`.
-    fn is_public(&self, path: &str) -> bool {
-        self.public.iter().any(|public| {
-            path.strip_prefix(public.as_str())
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-        })
-    }
 }
 
 /// Why the HTTP transport stopped serving.
@@ -81,15 +65,9 @@ impl Http {
     /// The transport listening on `listen`, letting through only the callers `auth` accepts.
     #[must_use]
     pub fn new(listen: SocketAddr, auth: Arc<dyn Auth>) -> Self {
-        let routes = Routes::new(Arc::new(Gate {
-            auth: Arc::clone(&auth),
-            public: Vec::new(),
-        }));
         Self {
             listen,
-            auth,
-            public: Vec::new(),
-            routes,
+            routes: Routes::new(Arc::new(Gate { auth })),
         }
     }
 
@@ -122,28 +100,6 @@ impl Http {
             .with_graceful_shutdown(cancel.cancelled_owned())
             .await
             .map_err(HttpError::Serve)
-    }
-
-    /// Serve `path`, and everything under it, to callers without a token. `path` starts with `/`
-    /// and has no trailing `/`; it matches whole segments, so `/docs` does not open `/docs-old`.
-    #[must_use]
-    pub fn public(mut self, path: impl Into<String>) -> Self {
-        self.public.push(path.into());
-        self
-    }
-
-    /// The `endpoints` together, behind the authentication: a caller without a bearer token
-    /// `auth` accepts gets a 401 and never reaches them, unless the path is [public](Self::public).
-    /// Two endpoints must not declare the same route.
-    pub fn router(&self, endpoints: Vec<Router>) -> Router {
-        let gate = Arc::new(Gate {
-            auth: Arc::clone(&self.auth),
-            public: self.public.clone(),
-        });
-        endpoints
-            .into_iter()
-            .fold(Router::new(), Router::merge)
-            .layer(middleware::from_fn_with_state(gate, authenticate))
     }
 }
 
@@ -338,44 +294,13 @@ impl tower::Service<Request> for Dispatch {
     }
 }
 
-impl Transport for Http {
-    type Endpoint = Router;
-    type Error = HttpError;
-
-    fn name(&self) -> &'static str {
-        "http"
-    }
-
-    async fn serve(
-        self,
-        endpoints: Vec<Router>,
-        cancel: CancellationToken,
-    ) -> Result<(), HttpError> {
-        let listener = tokio::net::TcpListener::bind(self.listen)
-            .await
-            .map_err(|source| HttpError::Listen {
-                listen: self.listen,
-                source,
-            })?;
-        tracing::info!(listen = %self.listen, "serving HTTP");
-        axum::serve(listener, self.router(endpoints))
-            .with_graceful_shutdown(cancel.cancelled_owned())
-            .await
-            .map_err(HttpError::Serve)
-    }
-}
-
-/// Let the request through when its path is public, or when it carries a bearer token the
-/// gate's `auth` accepts.
+/// Let the request through when it carries a bearer token the gate's `auth` accepts.
 async fn authenticate(
     State(gate): State<Arc<Gate>>,
     bearer: Result<TypedHeader<Authorization<Bearer>>, TypedHeaderRejection>,
     request: Request,
     next: Next,
 ) -> Response {
-    if gate.is_public(request.uri().path()) {
-        return next.run(request).await;
-    }
     let TypedHeader(Authorization(bearer)) = match bearer {
         Ok(bearer) => bearer,
         Err(rejection) => return Unauthenticated::NoBearerToken(rejection).into_response(),

@@ -14,12 +14,12 @@ use sietch_agents::{FreeAgent, Sessions};
 use sietch_auth::InMemoryAuth;
 use sietch_common::{AgentId, FixedClock, Timestamp};
 use sietch_context::Context;
-use sietch_daemon::{Served, Service as _, SessionsService};
+use sietch_daemon::{HttpService as _, Served, SessionsService};
 use sietch_history::InMemoryHistory;
 use sietch_model::{CallReport, ModelEvent, ScriptedModel, ToolCall, Usage};
 use sietch_observability::{InMemoryLedger, Observability};
 use sietch_state::State;
-use sietch_transport::Http;
+use sietch_transport::{Http, HttpRoutes};
 use tower::ServiceExt as _;
 
 async fn router(model: ScriptedModel) -> anyhow::Result<Router> {
@@ -34,11 +34,17 @@ async fn router(model: ScriptedModel) -> anyhow::Result<Router> {
         clock.clone(),
     );
     let sessions = Sessions::new(State::start(), agent, clock);
-    Ok(Http::new(
+    let http = Http::new(
         SocketAddr::from(([127, 0, 0, 1], 0)),
         Arc::new(InMemoryAuth::accepting_all()),
-    )
-    .router(vec![SessionsService::new(sessions, served).endpoint()]))
+    );
+    serve(&http, SessionsService::new(sessions, served).routes())
+}
+
+/// `routes` mounted on `http`, served by the router returned; they stay mounted while it lives.
+fn serve(http: &Http, routes: HttpRoutes) -> anyhow::Result<Router> {
+    let mounted = Arc::new(http.routes().mount(routes)?);
+    Ok(http.dispatcher().layer(axum::Extension(mounted)))
 }
 
 async fn send(router: &Router, request: Request<Body>) -> anyhow::Result<(StatusCode, String)> {

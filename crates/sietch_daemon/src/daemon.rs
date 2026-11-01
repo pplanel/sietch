@@ -1,5 +1,5 @@
-//! The daemon: wires the storages, serves its transports, registers its services and supervises
-//! them until it is told to stop.
+//! The daemon: wires the storages, registers its services and supervises them until it is told to
+//! stop.
 
 use std::{future::Future, sync::Arc};
 
@@ -14,15 +14,16 @@ use sietch_identity::{Identity, LocalIdentityStore};
 use sietch_model::AnthropicModel;
 use sietch_observability::{LedgerError, LocalLedger, Observability};
 use sietch_secrets::KeyFiles;
-use sietch_state::{DuckDbDurable, DurableError, State};
+use sietch_state::{DuckDbDurable, DurableError, State, StateError};
 use sietch_storage::{DuckDb, StorageBackend as _, StorageError};
 use sietch_tools::{LocalMachine, Tools};
 use sietch_transport::Http;
 
 use crate::{
-    ApprovalsService, ChatService, Config, DashboardService, Directories, GuardrailsService,
-    GuardrailsServiceError, HealthService, Registry, RegistryError, Served, ServedError,
-    SessionsService, SupervisionPolicy,
+    ApprovalsService, ChatService, Config, ConfigError, DashboardService, Directories,
+    GuardrailsService, GuardrailsServiceError, HealthService, Logging, Registry, Served,
+    ServedError, ServiceKind, ServiceSpec, SessionsService, SupervisionPolicy, Supervisor,
+    config::log_filter,
 };
 
 /// A sietch daemon, built from its configuration.
@@ -70,9 +71,15 @@ pub enum DaemonError {
     /// The guardrails base is not valid.
     #[error("invalid guardrails base")]
     Guardrails(#[from] GuardrailsError),
-    /// A service needs a transport the daemon does not serve.
-    #[error("could not register a service")]
-    Registry(#[from] RegistryError),
+    /// The services kept in the runtime state could not be read.
+    #[error("could not start the registry")]
+    Registry(#[source] StateError),
+    /// The log filter could not be read.
+    #[error("could not read the log filter")]
+    LogFilter(#[from] ConfigError),
+    /// The Sessions service's redacting logger could not be made.
+    #[error("could not make the sessions' logger")]
+    SessionLogging(#[source] tracing_subscriber::filter::ParseError),
 }
 
 /// The identity storage under `directories`: encrypted files, opened with the agents' key files.
@@ -148,22 +155,28 @@ impl Daemon {
         .with_approvals(approvals.clone());
         let sessions = Sessions::new(state.clone(), agent.clone(), Arc::new(SystemClock));
 
-        let mut registry = Registry::new(SupervisionPolicy::default());
         let http = Http::new(config.listen, Arc::new(TokenAuth::new(config.api_token)));
-        registry.serve(
-            DashboardService::PUBLIC_PATHS
-                .into_iter()
-                .fold(http, Http::public),
-        );
-        registry.register(HealthService::new(registry.health()))?;
-        registry.register(guardrails)?;
-        registry
-            .register(ChatService::new(agent, served.clone()).with_sessions(sessions.clone()))?;
-        registry.register(SessionsService::new(sessions, served))?;
-        registry.register(ApprovalsService::new(approvals))?;
-        registry.register(DashboardService::new(state.clone()))?;
+        let supervisor = Supervisor::new(SupervisionPolicy::default(), http);
+        let health = HealthService::new(supervisor.health());
+        let chat = ChatService::new(agent, served.clone()).with_sessions(sessions.clone());
+        let session_logs = Logging::redacting(&log_filter()?, SessionsService::REDACTED)
+            .map_err(DaemonError::SessionLogging)?;
+        let sessions = SessionsService::new(sessions, served).with_logging(session_logs);
+        let approvals = ApprovalsService::new(approvals);
+        let dashboard = DashboardService::new(state.clone());
+        let build = move |spec: &ServiceSpec| match spec {
+            ServiceSpec::Health => ServiceKind::http(health.clone()),
+            ServiceSpec::Guardrails => ServiceKind::http(guardrails.clone()),
+            ServiceSpec::Chat => ServiceKind::http(chat.clone()),
+            ServiceSpec::Sessions => ServiceKind::http(sessions.clone()),
+            ServiceSpec::Approvals => ServiceKind::http(approvals.clone()),
+            ServiceSpec::Dashboard => ServiceKind::http(dashboard.clone()),
+        };
+        let registry = Registry::boot(build, state.clone(), ServiceSpec::BASE.to_vec())
+            .await
+            .map_err(DaemonError::Registry)?;
         tracing::info!(listen = %config.listen, model = %config.model.id, "sietch daemon running");
-        registry.run(shutdown).await;
+        supervisor.run(registry, state, shutdown).await;
         tracing::info!("sietch daemon stopped");
         Ok(())
     }

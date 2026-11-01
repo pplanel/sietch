@@ -1,6 +1,7 @@
-//! The Health service: the aggregate health of the registered services, at `GET /health` over
-//! HTTP. It answers 200 while nothing is down and 503 otherwise, with each service's status:
-//! `{"status": "degraded", "services": [{"name": "a", "status": "degraded", "reason": "..."}]}`.
+//! The Health service: the aggregate health of the running services and transports, at `GET
+//! /health` over HTTP. It answers 200 while nothing is down and 503 otherwise, with each service's
+//! status: `{"status": "degraded", "services": [{"name": "a", "status": "degraded", "reason":
+//! "..."}]}`.
 
 use axum::{
     Json, Router,
@@ -10,12 +11,12 @@ use axum::{
     routing::get,
 };
 use serde::Serialize;
-use sietch_transport::Http;
+use sietch_transport::HttpRoutes;
 
-use crate::{HealthReport, HealthView, Service, Status};
+use crate::{HealthReport, HealthView, HttpService, Service, ServiceSpec, Status};
 
 /// Serves the registry's health over HTTP.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct HealthService {
     health: HealthView,
 }
@@ -29,16 +30,20 @@ impl HealthService {
 }
 
 impl Service for HealthService {
-    type Transport = Http;
+    type Spec = ServiceSpec;
 
     fn name(&self) -> &'static str {
         "health"
     }
+}
 
-    fn endpoint(&self) -> Router {
-        Router::new()
-            .route("/health", get(show))
-            .with_state(self.health.clone())
+impl HttpService for HealthService {
+    fn routes(&self) -> HttpRoutes {
+        HttpRoutes::protected(
+            Router::new()
+                .route("/health", get(show))
+                .with_state(self.health.clone()),
+        )
     }
 }
 
@@ -50,7 +55,7 @@ struct ReportBody {
 
 #[derive(Serialize)]
 struct ServiceBody {
-    name: &'static str,
+    name: String,
     status: StatusName,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
@@ -82,7 +87,7 @@ impl From<&HealthReport> for ReportBody {
                 .services()
                 .iter()
                 .map(|service| ServiceBody {
-                    name: service.name(),
+                    name: service.name().to_owned(),
                     status: service.health().status().into(),
                     reason: service.health().reason().map(str::to_owned),
                 })

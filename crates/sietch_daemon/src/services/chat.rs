@@ -4,7 +4,8 @@
 //! "..."}` answers as a server-sent event stream: `reasoning` and `text` events carry `{"text":
 //! "..."}` fragments, `tool` events say `{"name", "outcome": "ran" | "failed" | "refused",
 //! "reason"}` for each tool used, then a `done` event ends a complete answer, or an `error` event,
-//! `{"error": "..."}`, ends one that broke off.
+//! `{"error": "..."}`, ends one that broke off. When the service stops, the open streams end; the
+//! answers behind them are still read to their end and recorded.
 
 mod served;
 
@@ -28,10 +29,11 @@ use sietch_agents::{
     AnswerEvent, FreeAgent, FreeAgentSessionTools, Query, Sessions, Setting, ToolOutcome,
 };
 use sietch_common::{AgentId, error_chain};
-use sietch_transport::Http;
+use sietch_transport::HttpRoutes;
 use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
 
-use crate::Service;
+use crate::{Health, HttpService, Service, ServiceContext, ServiceError, ServiceSpec};
 
 /// How many answer events wait for a slow client before the turn waits for it.
 const ANSWER_BUFFER: usize = 32;
@@ -42,16 +44,19 @@ pub struct ChatService {
     agent: FreeAgent,
     served: Served,
     sessions: Option<Sessions>,
+    /// Fires when the service stops, ending the answers it is streaming.
+    stopping: CancellationToken,
 }
 
 impl ChatService {
     /// The service, answering queries to the `served` agents with `agent`.
     #[must_use]
-    pub const fn new(agent: FreeAgent, served: Served) -> Self {
+    pub fn new(agent: FreeAgent, served: Served) -> Self {
         Self {
             agent,
             served,
             sessions: None,
+            stopping: CancellationToken::new(),
         }
     }
 
@@ -65,16 +70,31 @@ impl ChatService {
 }
 
 impl Service for ChatService {
-    type Transport = Http;
+    type Spec = ServiceSpec;
 
     fn name(&self) -> &'static str {
         "chat"
     }
 
-    fn endpoint(&self) -> Router {
-        Router::new()
-            .route("/query", post(query))
-            .with_state(self.clone())
+    async fn run(
+        &self,
+        cx: ServiceContext<ServiceSpec>,
+        cancel: CancellationToken,
+    ) -> Result<(), ServiceError> {
+        cx.reporter.ready();
+        cx.reporter.report_until(&Health::up(), &cancel).await;
+        self.stopping.cancel();
+        Ok(())
+    }
+}
+
+impl HttpService for ChatService {
+    fn routes(&self) -> HttpRoutes {
+        HttpRoutes::protected(
+            Router::new()
+                .route("/query", post(query))
+                .with_state(self.clone()),
+        )
     }
 }
 
@@ -111,7 +131,7 @@ async fn query(
         setting.tools = Some(Arc::new(FreeAgentSessionTools::new(sessions.clone())));
     }
     match state.agent.query_in(agent, query, setting).await {
-        Ok(answer) => streamed(answer),
+        Ok(answer) => streamed(answer, &state.stopping),
         Err(error) => {
             tracing::error!(error = %error_chain(&error), "could not start the query");
             failure(StatusCode::INTERNAL_SERVER_ERROR, &error)
@@ -119,10 +139,11 @@ async fn query(
     }
 }
 
-/// `answer` streamed to the client as server-sent events. The answer is read to its end even
-/// when the client leaves.
+/// `answer` streamed to the client as server-sent events, until `stopping` fires. The answer is
+/// read to its end even when the client leaves or the stream ends.
 pub(super) fn streamed<E: std::error::Error + Send + 'static>(
     answer: BoxStream<'static, Result<AnswerEvent, E>>,
+    stopping: &CancellationToken,
 ) -> Response {
     let (client, events) = mpsc::channel(ANSWER_BUFFER);
     // Detached on purpose: the turn outlives the request, so an answer whose client left is still
@@ -133,7 +154,8 @@ pub(super) fn streamed<E: std::error::Error + Send + 'static>(
             .recv()
             .await
             .map(|event| (Ok::<_, Infallible>(event), events))
-    });
+    })
+    .take_until(stopping.clone().cancelled_owned());
     Sse::new(events)
         .keep_alive(KeepAlive::default())
         .into_response()
