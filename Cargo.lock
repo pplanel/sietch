@@ -2321,12 +2321,14 @@ dependencies = [
  "libc",
  "log",
  "memchr",
+ "mime_guess",
  "num-traits",
  "once_cell",
  "percent-encoding",
  "rand_core 0.6.4",
  "regex-automata",
  "regex-syntax",
+ "reqwest",
  "rustix",
  "rustls",
  "rustls-webpki",
@@ -3801,6 +3803,23 @@ dependencies = [
  "tokio-util",
  "tower",
  "tracing",
+]
+
+[[package]]
+name = "sietch_voice"
+version = "0.7.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "futures",
+ "my-workspace-hack",
+ "reqwest",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sietch_model",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

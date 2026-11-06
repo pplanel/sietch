@@ -55,6 +55,7 @@ sietch_state = { path = "crates/sietch_state" }
 sietch_storage = { path = "crates/sietch_storage" }
 sietch_tools = { path = "crates/sietch_tools" }
 sietch_transport = { path = "crates/sietch_transport" }
+sietch_voice = { path = "crates/sietch_voice" }
 test_support = { path = "crates/test_support" }
 
 # Seals each agent's identity with its own key (ADR 0002), inside sietch_secrets only; not hand-rolled crypto.
@@ -80,6 +81,9 @@ clap = { version = "4.6.7", features = ["derive"] }
 futures = "0.3.34"
 # The Anthropic client, used only inside sietch_model's `ModelProvider` implementation.
 rig-core = { version = "0.44.0", features = ["reqwest"] }
+# The HTTP client of the Gemini speech call, inside sietch_voice only; rig has no Gemini TTS, and
+# rig-core already builds this same reqwest.
+reqwest = { version = "0.13.5", features = ["json"] }
 # API token and Anthropic key never reach `Debug` or logs.
 secrecy = "0.10.3"
 # The Valkey storage backend (key-value), inside sietch_storage only; Valkey speaks the Redis protocol.
