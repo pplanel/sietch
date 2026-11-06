@@ -199,3 +199,29 @@ fn no_project_rule_loosens_a_base_deny() -> anyhow::Result<()> {
     assert!(everywhere.problem().is_some());
     Ok(())
 }
+
+#[test]
+fn speaking_is_its_own_action_matched_by_kind_never_by_path() -> anyhow::Result<()> {
+    let speak = Action::Speak {
+        text: "Bom dia, Pedro.".into(),
+    };
+    assert_eq!(
+        guardrails()?.decide(&speak),
+        Decision::Ask("no rule covers this speak".into())
+    );
+
+    let under_root = Guardrails::from_json(r#"{"rules": [{"effect": "allow", "under": "/"}]}"#)?;
+    assert_eq!(
+        under_root.decide(&speak),
+        Decision::Ask("no rule covers this speak".into())
+    );
+
+    let allowed =
+        Guardrails::from_json(r#"{"rules": [{"effect": "allow", "actions": ["speak"]}]}"#)?;
+    assert_eq!(allowed.decide(&speak), Decision::Allow);
+    assert_eq!(
+        allowed.decide(&read("/work/a")),
+        Decision::Ask("no rule covers this read".into())
+    );
+    Ok(())
+}

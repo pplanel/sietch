@@ -3,8 +3,9 @@
 //! Over HTTP, `POST /query` with a body `{"agent": "liet", "query":
 //! "..."}` answers as a server-sent event stream: `reasoning` and `text` events carry `{"text":
 //! "..."}` fragments, `tool` events say `{"name", "outcome": "ran" | "failed" | "refused",
-//! "reason"}` for each tool used, then a `done` event ends a complete answer, or an `error` event,
-//! `{"error": "..."}`, ends one that broke off.
+//! "reason"}` for each tool used, a `speech` event `{"text", "mime_type", "audio"}` carries what
+//! the agent said aloud, its audio in base64 for the client to play, then a `done` event ends a
+//! complete answer, or an `error` event, `{"error": "..."}`, ends one that broke off.
 
 mod served;
 
@@ -180,6 +181,10 @@ fn event<E: std::error::Error>(item: Result<AnswerEvent, E>) -> Option<Event> {
                 .event("tool")
                 .data(json!({"name": name, "outcome": outcome, "reason": reason}).to_string())
         }
+        Ok(AnswerEvent::Speech { text, audio }) => Event::default().event("speech").data(
+            json!({"text": text, "mime_type": audio.mime_type(), "audio": audio.base64()})
+                .to_string(),
+        ),
         Ok(AnswerEvent::Done) => Event::default().event("done").data("{}"),
         Err(error) => {
             let reason = error_chain(&error);

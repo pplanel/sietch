@@ -7,7 +7,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-/// An action an agent asks to take on a machine's local system.
+/// An action an agent asks to take: on a machine's local system, or out loud.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     /// Read a file.
@@ -37,6 +37,11 @@ pub enum Action {
         /// The directory it runs in.
         cwd: PathBuf,
     },
+    /// Say something aloud, in the agent's voice.
+    Speak {
+        /// The words.
+        text: String,
+    },
 }
 
 /// The kinds of action, as rules name them.
@@ -53,6 +58,8 @@ pub enum ActionKind {
     Search,
     /// [`Action::Run`].
     Run,
+    /// [`Action::Speak`].
+    Speak,
 }
 
 impl fmt::Display for ActionKind {
@@ -63,6 +70,7 @@ impl fmt::Display for ActionKind {
             Self::List => "list",
             Self::Search => "search",
             Self::Run => "run",
+            Self::Speak => "speak",
         })
     }
 }
@@ -70,17 +78,18 @@ impl fmt::Display for ActionKind {
 impl Action {
     /// The path the action touches (for `Run`, the directory it runs in), lexically normalized:
     /// `.` dropped and `..` applied. The tools hand the guardrails paths with symlinks already
-    /// resolved, so this is where the action really lands.
+    /// resolved, so this is where the action really lands. `Speak` touches no path.
     #[must_use]
-    pub fn path(&self) -> PathBuf {
+    pub fn path(&self) -> Option<PathBuf> {
         let path = match self {
             Self::Read { path }
             | Self::Write { path }
             | Self::List { path }
             | Self::Search { path } => path,
             Self::Run { cwd, .. } => cwd,
+            Self::Speak { .. } => return None,
         };
-        normalize(path)
+        Some(normalize(path))
     }
 
     /// The command line, for a `Run`.
@@ -88,9 +97,11 @@ impl Action {
     pub fn command(&self) -> Option<&str> {
         match self {
             Self::Run { command, .. } => Some(command),
-            Self::Read { .. } | Self::Write { .. } | Self::List { .. } | Self::Search { .. } => {
-                None
-            }
+            Self::Read { .. }
+            | Self::Write { .. }
+            | Self::List { .. }
+            | Self::Search { .. }
+            | Self::Speak { .. } => None,
         }
     }
 
@@ -103,6 +114,7 @@ impl Action {
             Self::List { .. } => ActionKind::List,
             Self::Search { .. } => ActionKind::Search,
             Self::Run { .. } => ActionKind::Run,
+            Self::Speak { .. } => ActionKind::Speak,
         }
     }
 }

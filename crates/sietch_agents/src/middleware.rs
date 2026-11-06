@@ -63,8 +63,22 @@ pub async fn guard(
         .prepare(call)
         .await
         .map_err(|error| format!("refused by the guardrails: {error}"))?;
-    match tools.judge_prepared(&prepared, project) {
-        Decision::Allow => Ok(prepared),
+    let decision = tools.judge_prepared(&prepared, project);
+    settle(decision, approvals, agent, Tools::describe(&prepared))
+        .await
+        .map(|()| prepared)
+}
+
+/// Settle `decision` on the action `described`: allowed, refused, or, when only Pedro can decide,
+/// put to him through `approvals`. What comes back is whether it may run, or why not.
+pub async fn settle(
+    decision: Decision,
+    approvals: Option<&Approvals>,
+    agent: AgentId,
+    described: String,
+) -> Result<(), String> {
+    match decision {
+        Decision::Allow => Ok(()),
         Decision::Deny(reason) => Err(format!("refused by the guardrails: {reason}")),
         Decision::Ask(reason) => {
             let Some(approvals) = approvals else {
@@ -72,11 +86,8 @@ pub async fn guard(
                     "needs Pedro's approval, which cannot be asked here: {reason}"
                 ));
             };
-            match approvals
-                .ask(agent, Tools::describe(&prepared), reason)
-                .await
-            {
-                Ok(Answer::Approved) => Ok(prepared),
+            match approvals.ask(agent, described, reason).await {
+                Ok(Answer::Approved) => Ok(()),
                 Ok(Answer::Refused(why)) => Err(format!("Pedro refused: {why}")),
                 Ok(Answer::TimedOut) => {
                     Err("Pedro did not answer in time; the action was not taken".into())

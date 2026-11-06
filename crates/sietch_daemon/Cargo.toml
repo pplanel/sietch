@@ -28,6 +28,7 @@ sietch_state = { workspace = true }
 sietch_storage = { workspace = true }
 sietch_tools = { workspace = true }
 sietch_transport = { workspace = true }
+sietch_voice = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["fs", "macros", "net", "rt", "sync", "time"] }
 tokio-util = { workspace = true }

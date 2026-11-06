@@ -342,7 +342,7 @@ async function send(text) {
   const target = $('#target').value, agent = $('#agent').value;
   const url = target === 'query' ? '/query' : '/sessions/' + target + '/turns';
   const body = target === 'query' ? { agent, query: text } : { text };
-  const t0 = performance.now(); let ttft = null, ok = true, tools = 0, toolBad = 0;
+  const t0 = performance.now(); let ttft = null, ok = true, tools = 0, toolBad = 0, spoke = false;
   const rec = { when: new Date().toLocaleTimeString(), method: 'POST', url, body, status: null, ms: null, raw: '' };
   raws.push(rec); if (raws.length > 30) raws.shift();
   busy = true; $('#chat-state').textContent = 'respondendo…'; $('#send').disabled = true;
@@ -378,6 +378,12 @@ async function send(text) {
             const secs = ((performance.now() - t0) / 1000).toFixed(1);
             chips.append(h('div', { class: 'tool ' + d.outcome }, d.name + ' · ' + d.outcome + ' · ' + secs + ' s' + (d.reason ? ' · ' + d.reason : '')));
           }
+          else if (ev === 'speech' && d.audio) {
+            spoke = true;
+            const a = h('audio', { controls: '', src: 'data:' + d.mime_type + ';base64,' + d.audio });
+            chips.append(h('div', { class: 'tool ran' }, '🗣️ ' + (d.text || '')), a);
+            a.play().catch(() => { /* the browser wants a click first; the controls are there */ });
+          }
           else if (ev === 'error') { ok = false; out.append(h('div', { class: 'err' }, d.error || 'erro')); }
           $('#log').scrollTop = 1e9;
         }
@@ -387,7 +393,7 @@ async function send(text) {
   rec.ms = Math.round(performance.now() - t0);
   calls.push({ ok, ttft: ttft ?? 0, total: performance.now() - t0, tools, toolBad }); renderCalls(); renderRaw();
   busy = false; $('#chat-state').textContent = ''; $('#send').disabled = false;
-  if (ok && $('#speak').checked && out.textContent) {
+  if (ok && !spoke && $('#speak').checked && out.textContent) {
     const u = new SpeechSynthesisUtterance(out.textContent.slice(0, 600)); u.lang = 'pt-BR'; speechSynthesis.speak(u);
   }
   poll();

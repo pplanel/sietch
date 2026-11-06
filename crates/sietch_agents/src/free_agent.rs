@@ -11,8 +11,12 @@ use sietch_model::{
 };
 use sietch_observability::{CallRecord, Cost, Observability, ObservabilityError};
 use sietch_tools::Tools;
+use sietch_voice::{Audio, Speech};
 
-use crate::{Diary, Hook, Setting, Verdict, middleware::guard};
+use crate::{
+    Diary, Hook, Setting, Verdict, Voice,
+    middleware::{guard, settle},
+};
 
 /// The most model calls one answer may take; a loop of tools past it is cut.
 const MAX_TURNS: usize = 32;
@@ -56,7 +60,8 @@ pub enum AnswerEvent {
     Text(String),
     /// A fragment of the summarized reasoning.
     Reasoning(String),
-    /// A model call ended: what it cost and the reasoning it summarized.
+    /// A model call ended, the agent's or its voice's: what it cost and the reasoning it
+    /// summarized (none for the voice).
     Call {
         /// Its cost.
         cost: Cost,
@@ -72,6 +77,14 @@ pub enum AnswerEvent {
         name: String,
         /// How it went.
         outcome: ToolOutcome,
+    },
+    /// The agent said something aloud, right after its `speak` tool ran: the words and the audio
+    /// for the client to play.
+    Speech {
+        /// The words said.
+        text: String,
+        /// How they sound.
+        audio: Audio,
     },
     /// The answer is complete, and it and its calls are recorded.
     Done,
@@ -128,6 +141,7 @@ pub struct FreeAgent {
     clock: Arc<dyn Clock>,
     tools: Option<Tools>,
     diary: Option<Diary>,
+    voice: Option<Voice>,
     approvals: Option<Approvals>,
     hooks: Vec<Arc<dyn Hook>>,
 }
@@ -152,6 +166,7 @@ impl FreeAgent {
             clock,
             tools: None,
             diary: None,
+            voice: None,
             approvals: None,
             hooks: Vec::new(),
         }
@@ -179,6 +194,15 @@ impl FreeAgent {
     #[must_use]
     pub fn with_diary(mut self, diary: Diary) -> Self {
         self.diary = Some(diary);
+        self
+    }
+
+    /// This agent with a `voice`: its `speak` tool, offered on every call, says something aloud
+    /// when the guardrails allow a `speak`. The audio comes in the answer and the words go to
+    /// history; each thing said goes to the ledger as a call.
+    #[must_use]
+    pub fn with_voice(mut self, voice: Voice) -> Self {
+        self.voice = Some(voice);
         self
     }
 
@@ -234,6 +258,9 @@ impl FreeAgent {
         }
         if self.diary.is_some() {
             specs.extend(Diary::specs());
+        }
+        if self.voice.is_some() {
+            specs.extend(Voice::specs());
         }
         if let Some(tools) = &setting.tools {
             specs.extend(tools.specs());
@@ -298,30 +325,26 @@ impl FreeAgent {
             .await
     }
 
-    /// Run `call` through the hooks and the tools: the result for the model and how it went.
-    async fn use_tool(
-        &self,
-        agent: AgentId,
-        call: &ToolCall,
-        setting: &Setting,
-    ) -> (ToolResult, ToolOutcome) {
+    /// Run `call` through the hooks and the tools: the result for the model, how it went, and
+    /// what was said aloud.
+    async fn use_tool(&self, agent: AgentId, call: &ToolCall, setting: &Setting) -> Used {
         let mut refusal = None;
         let mut prepared = None;
+        let mut words = None;
+        let project = setting.project.as_deref();
         if let Some(tools) = self
             .tools
             .as_ref()
             .filter(|_| Tools::is_base_tool(&call.name))
         {
-            match guard(
-                tools,
-                self.approvals.as_ref(),
-                agent,
-                call,
-                setting.project.as_deref(),
-            )
-            .await
-            {
+            match guard(tools, self.approvals.as_ref(), agent, call, project).await {
                 Ok(ready) => prepared = Some(ready),
+                Err(reason) => refusal = Some(reason),
+            }
+        }
+        if let Some(voice) = self.voice.as_ref().filter(|_| Voice::handles(&call.name)) {
+            match self.guard_speech(voice, agent, call, project).await {
+                Ok(text) => words = Some((voice, text)),
                 Err(reason) => refusal = Some(reason),
             }
         }
@@ -336,20 +359,73 @@ impl FreeAgent {
             .tools
             .as_ref()
             .filter(|tools| tools.handles(&call.name));
-        let (result, outcome) = match (refusal, prepared, diary, own) {
+        let mut spoken = None;
+        let (result, outcome) = match (refusal, prepared, words, diary, own) {
             (Some(reason), ..) => (refused(call, reason.clone()), ToolOutcome::Refused(reason)),
             (None, Some(prepared), ..) => match &self.tools {
                 Some(tools) => ran(tools.run_prepared(prepared).await),
                 None => unreachable_tool(call),
             },
-            (None, None, Some(diary), _) => ran(diary.run(agent, call).await),
-            (None, None, None, Some(tools)) => ran(tools.run(agent, call).await),
-            (None, None, None, None) => unreachable_tool(call),
+            (None, None, Some((voice, text)), ..) => match voice.speak(&text).await {
+                Ok(speech) => {
+                    spoken = Some((text, speech));
+                    ran(said(call))
+                }
+                Err(reason) => ran(refused(call, reason)),
+            },
+            (None, None, None, Some(diary), _) => ran(diary.run(agent, call).await),
+            (None, None, None, None, Some(tools)) => ran(tools.run(agent, call).await),
+            (None, None, None, None, None) => unreachable_tool(call),
         };
         for hook in &self.hooks {
             hook.after_tool(agent, call, &result).await;
         }
-        (result, outcome)
+        Used {
+            result,
+            outcome,
+            spoken,
+        }
+    }
+
+    /// The guardrails for a `speak` call: the words it may say, judged as a `speak` action for
+    /// `project` and put to Pedro when only he can decide, or why it may not.
+    async fn guard_speech(
+        &self,
+        voice: &Voice,
+        agent: AgentId,
+        call: &ToolCall,
+        project: Option<&std::path::Path>,
+    ) -> Result<String, String> {
+        let text =
+            Voice::words(call).map_err(|error| format!("invalid input for speak: {error}"))?;
+        settle(
+            voice.judge(&text, project),
+            self.approvals.as_ref(),
+            agent,
+            Voice::describe(&text),
+        )
+        .await?;
+        Ok(text)
+    }
+}
+
+/// What using a tool came to.
+struct Used {
+    /// The result for the model.
+    result: ToolResult,
+    /// How it went.
+    outcome: ToolOutcome,
+    /// The words said aloud and their speech, when the tool was `speak` and it spoke.
+    spoken: Option<(String, Speech)>,
+}
+
+/// The result of a `speak` call that spoke.
+fn said(call: &ToolCall) -> ToolResult {
+    ToolResult {
+        call_id: call.id.clone(),
+        name: call.name.clone(),
+        content: "said aloud".into(),
+        is_error: false,
     }
 }
 
@@ -516,7 +592,11 @@ impl Answering {
         let mut results = Vec::new();
         // In order: a later call may depend on an earlier one, such as a read after a write.
         for call in &turn.tool_calls {
-            let (result, outcome) = self
+            let Used {
+                result,
+                outcome,
+                spoken,
+            } = self
                 .free_agent
                 .use_tool(self.agent, call, &self.setting)
                 .await;
@@ -533,6 +613,9 @@ impl Answering {
                 name: call.name.clone(),
                 outcome,
             });
+            if let Some((text, speech)) = spoken {
+                self = self.spoke(text, speech).await?;
+            }
             results.push(result);
         }
         self.request = self
@@ -546,6 +629,42 @@ impl Answering {
         self.reply = self.free_agent.model.stream(self.request.clone());
         self.calls += 1;
         Ok(self)
+    }
+
+    /// Hand out what was said aloud and record its cost in the ledger, as a call of its own.
+    async fn spoke(mut self, text: String, speech: Speech) -> Result<Self, Failure> {
+        let Speech {
+            audio,
+            model,
+            usage,
+        } = speech;
+        self.pending.push_back(AnswerEvent::Speech { text, audio });
+        let report = CallReport {
+            model,
+            usage,
+            reasoning: String::new(),
+        };
+        let recorded = self
+            .free_agent
+            .observability
+            .record(
+                self.agent,
+                self.id,
+                self.setting.session,
+                self.free_agent.clock.now(),
+                report,
+            )
+            .await;
+        match recorded {
+            Ok(record) => {
+                self.pending.push_back(AnswerEvent::Call {
+                    cost: record.cost,
+                    reasoning: record.reasoning,
+                });
+                Ok(self)
+            }
+            Err(error) => Err(self.fail(AgentError::Observability(error)).await),
+        }
     }
 
     /// Record the whole answer in history and the last call in the ledger, attempting both;

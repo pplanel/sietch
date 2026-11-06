@@ -11,17 +11,17 @@ fake; `reqwest` for the Gemini call.
 
 **Blocked by:** 04 (Base tools under guardrails).
 
-**Status:** in-progress
+**Status:** done
 
 **Conventions:** follow the "Working on a ticket" section of `CLAUDE.md` and `CONVENTIONS.md`. Gate:
 `just check` green.
 
-- [ ] Crate `sietch_voice`: trait `SpeechProvider`, adapter `GeminiSpeech` (saved voice, style
+- [x] Crate `sietch_voice`: trait `SpeechProvider`, adapter `GeminiSpeech` (saved voice, style
       instruction), fake `ScriptedSpeech`.
-- [ ] A `speak` tool, with its own action under the guardrails.
-- [ ] The audio reaches the client as an answer event; the history records what was said, not
+- [x] A `speak` tool, with its own action under the guardrails.
+- [x] The audio reaches the client as an answer event; the history records what was said, not
       the audio.
-- [ ] The dashboard plays it.
-- [ ] Config: the Gemini key from the secrets, the voice and the style; no voice configured means
+- [x] The dashboard plays it.
+- [x] Config: the Gemini key from the secrets, the voice and the style; no voice configured means
       no `speak` tool.
-- [ ] Tests for the Voice module through its interface, without network.
+- [x] Tests for the Voice module through its interface, without network.

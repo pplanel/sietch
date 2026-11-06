@@ -21,7 +21,7 @@ const PAGE: &str = include_str!("dashboard/index.html");
 
 /// What the page may load and call: itself, and the daemon it came from.
 const POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
-                      connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; \
+                      connect-src 'self'; img-src data:; media-src data:; base-uri 'none'; form-action 'none'; \
                       frame-ancestors 'none'";
 
 /// Serves the dashboard page and the serialized runtime state it shows.

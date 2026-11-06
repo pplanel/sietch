@@ -283,7 +283,11 @@ impl Tools {
     pub fn describe(prepared: &Prepared) -> String {
         match prepared.call.action() {
             Action::Run { command, cwd } => format!("shell `{command}` in {}", cwd.display()),
-            action => format!("{} {}", prepared.name, action.path().display()),
+            action => format!(
+                "{} {}",
+                prepared.name,
+                action.path().unwrap_or_default().display()
+            ),
         }
     }
 

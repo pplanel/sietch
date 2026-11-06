@@ -59,7 +59,16 @@ async fn the_page_is_served_without_a_token_and_locked_to_its_own_origin() -> an
         .get(header::CONTENT_SECURITY_POLICY)
         .and_then(|policy| policy.to_str().ok())
         .map(str::to_owned);
-    assert!(policy.is_some_and(|policy| policy.contains("connect-src 'self'")));
+    assert!(
+        policy
+            .as_deref()
+            .is_some_and(|policy| policy.contains("connect-src 'self'"))
+    );
+    assert!(
+        policy
+            .as_deref()
+            .is_some_and(|policy| policy.contains("media-src data:"))
+    );
     let bytes = response.into_body().collect().await?.to_bytes();
     assert!(String::from_utf8(bytes.to_vec())?.contains("<title>sietch</title>"));
     Ok(())

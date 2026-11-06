@@ -3,7 +3,7 @@
 
 use std::{future::Future, sync::Arc};
 
-use sietch_agents::{Diary, FreeAgent, Sessions};
+use sietch_agents::{Diary, FreeAgent, Sessions, Voice};
 use sietch_approvals::{ApprovalError, Approvals, TerminalNotifier};
 use sietch_auth::TokenAuth;
 use sietch_common::SystemClock;
@@ -18,6 +18,7 @@ use sietch_state::{DuckDbDurable, DurableError, State};
 use sietch_storage::{DuckDb, StorageBackend as _, StorageError};
 use sietch_tools::{LocalMachine, Tools};
 use sietch_transport::Http;
+use sietch_voice::GeminiSpeech;
 
 use crate::{
     ApprovalsService, ChatService, Config, DashboardService, Directories, GuardrailsService,
@@ -136,16 +137,25 @@ impl Daemon {
         guardrails.seed(&base).await?;
         guardrails.sync().await?;
         let diary = Diary::new(identity.clone(), Arc::new(SystemClock));
-        let agent = FreeAgent::new(
+        let mut agent = FreeAgent::new(
             Context::new(identity),
             Arc::new(model),
             Arc::new(history),
             Observability::new(config.prices, Arc::new(ledger)),
             Arc::new(SystemClock),
         )
-        .with_tools(Tools::new(Arc::new(LocalMachine), replica))
+        .with_tools(Tools::new(Arc::new(LocalMachine), replica.clone()))
         .with_diary(diary)
         .with_approvals(approvals.clone());
+        if let Some(voice) = config.voice {
+            tracing::info!(model = %voice.model, voice = %voice.voice, "the agents can speak");
+            let speech = GeminiSpeech::new(voice.api_key, voice.model, voice.voice);
+            let mut spoken = Voice::new(Arc::new(speech), replica);
+            if let Some(style) = voice.style {
+                spoken = spoken.with_style(style);
+            }
+            agent = agent.with_voice(spoken);
+        }
         let sessions = Sessions::new(state.clone(), agent.clone(), Arc::new(SystemClock));
 
         let mut registry = Registry::new(SupervisionPolicy::default());

@@ -39,7 +39,8 @@ pub enum Effect {
 /// One rule of the base. It matches an action when every condition it sets holds.
 ///
 /// What a rule can and cannot see: `under` confines a path, or for `run` the directory the
-/// command runs in, not the paths among the command's arguments; `command` matches the text the
+/// command runs in, not the paths among the command's arguments, and never matches `speak`, which
+/// touches no path; `command` matches the text the
 /// command starts with, so a `deny` on `rm` does not catch `/bin/rm` or `env rm`. Safety comes
 /// from `allow` rules being narrow, since whatever no rule covers is left to Pedro.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,7 +173,10 @@ impl Guardrails {
             .projects
             .iter()
             .filter(|rule| project.is_none_or(|project| project.starts_with(&rule.project)))
-            .filter(|project| path.is_absolute() && path.starts_with(&project.project))
+            .filter(|project| {
+                path.as_ref()
+                    .is_some_and(|path| path.is_absolute() && path.starts_with(&project.project))
+            })
             .map(|project| &project.rule);
         denies
             .into_iter()
@@ -264,8 +268,9 @@ impl Rule {
     fn matches(&self, action: &Action) -> bool {
         let kind = self.actions.is_empty() || self.actions.contains(&action.kind());
         let under = self.under.as_ref().is_none_or(|root| {
-            let path = action.path();
-            path.is_absolute() && path.starts_with(root)
+            action
+                .path()
+                .is_some_and(|path| path.is_absolute() && path.starts_with(root))
         });
         let command = self.command.as_ref().is_none_or(|prefix| {
             action

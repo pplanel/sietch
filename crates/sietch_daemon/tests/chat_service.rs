@@ -302,3 +302,62 @@ async fn an_agent_without_an_identity_is_not_served() -> anyhow::Result<()> {
     assert_eq!(world.model.requests(), vec![]);
     Ok(())
 }
+
+#[tokio::test]
+async fn what_the_agent_says_aloud_streams_as_a_speech_event() -> anyhow::Result<()> {
+    use sietch_agents::Voice;
+    use sietch_guardrails::Guardrails;
+    use sietch_model::ToolCall;
+    use sietch_voice::{Audio, ScriptedSpeech, Speech};
+
+    let finished = || -> anyhow::Result<ModelEvent> {
+        Ok(ModelEvent::Finished(CallReport {
+            model: model_id()?,
+            usage: Usage::default(),
+            reasoning: String::new(),
+        }))
+    };
+    let call = ToolCall {
+        id: "toolu_1".into(),
+        name: "speak".into(),
+        input: r#"{"text": "Bom dia."}"#.into(),
+    };
+    let model = ScriptedModel::new()
+        .reply([Ok(ModelEvent::ToolCall(call)), Ok(finished()?)])
+        .reply([Ok(finished()?)]);
+    let speech = ScriptedSpeech::new().reply(Ok(Speech {
+        audio: Audio::new("audio/wav", "UklGR"),
+        model: model_id()?,
+        usage: Usage::default(),
+    }));
+    let identity = test_support::identity(&[(AgentId::Liet, "I am Liet.")], &[]).await?;
+    let served = Served::resolve(&identity, None).await?;
+    let rules = r#"{"rules": [{"effect": "allow", "actions": ["speak"]}]}"#;
+    let agent = FreeAgent::new(
+        Context::new(identity),
+        Arc::new(model),
+        Arc::new(InMemoryHistory::default()),
+        Observability::new(test_support::prices()?, Arc::new(InMemoryLedger::default())),
+        Arc::new(FixedClock::at(Timestamp::from_unix_millis(0))),
+    )
+    .with_voice(Voice::new(Arc::new(speech), Guardrails::from_json(rules)?));
+    let router = Http::new(
+        SocketAddr::from(([127, 0, 0, 1], 0)),
+        Arc::new(InMemoryAuth::accepting_all()),
+    )
+    .router(vec![ChatService::new(agent, served).endpoint()]);
+    let request = Request::post("/query")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, "Bearer x")
+        .body(Body::from(ASK_HI))?;
+
+    let response = router.oneshot(request).await?;
+
+    assert_eq!(
+        body(response).await?,
+        "event: tool\ndata: {\"name\":\"speak\",\"outcome\":\"ran\",\"reason\":null}\n\n\
+         event: speech\ndata: {\"text\":\"Bom dia.\",\"mime_type\":\"audio/wav\",\"audio\":\"UklGR\"}\n\n\
+         event: done\ndata: {}\n\n"
+    );
+    Ok(())
+}
