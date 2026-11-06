@@ -221,6 +221,7 @@ function renderApprovals(list) {
   for (const a of pending) {
     const why = h('input', { placeholder: 'motivo, se recusar' });
     const act = async (ok) => {
+      if (ok) unlockVoice();
       const body = ok ? { approve: true } : { approve: false, reason: why.value || 'recusado no dashboard' };
       const r = await api('/approvals/' + a.id, { method: 'POST', body: JSON.stringify(body) });
       if (!r.ok) await fail('aprovação', r);
@@ -329,6 +330,20 @@ function renderCalls() {
   line.setAttribute('points', pts); line.setAttribute('fill', 'none');
   line.setAttribute('stroke', 'currentColor'); line.setAttribute('stroke-width', '2'); svg.append(line);
 }
+// Safari plays sound only from inside a click or a key press, and a reply speaks seconds after
+// it. So one player, unlocked with a silent clip on each send or approval, plays every speech.
+const voice = new Audio(), voiceQueue = [];
+const SILENCE = 'data:audio/wav;base64,UklGRuwAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YcgAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==';
+function unlockVoice() {
+  if (!voice.paused || voiceQueue.length) return;
+  voice.src = SILENCE; voice.play().catch(() => { /* not a gesture; the next one unlocks it */ });
+}
+function nextVoice() {
+  const src = voiceQueue.shift(); if (!src) return;
+  voice.src = src; voice.play().catch(() => { /* still locked; the controls in the chat play it */ });
+}
+function playVoice(src) { voiceQueue.push(src); if (voice.paused || voice.ended) nextVoice(); }
+voice.addEventListener('ended', nextVoice);
 function addMsg(who) {
   const m = h('div', { class: 'msg ' + who });
   $('#log').append(m); $('#log').scrollTop = 1e9; return m;
@@ -380,9 +395,9 @@ async function send(text) {
           }
           else if (ev === 'speech' && d.audio) {
             spoke = true;
-            const a = h('audio', { controls: '', src: 'data:' + d.mime_type + ';base64,' + d.audio });
-            chips.append(h('div', { class: 'tool ran' }, '🗣️ ' + (d.text || '')), a);
-            a.play().catch(() => { /* the browser wants a click first; the controls are there */ });
+            const src = 'data:' + d.mime_type + ';base64,' + d.audio;
+            chips.append(h('div', { class: 'tool ran' }, '🗣️ ' + (d.text || '')), h('audio', { controls: '', src }));
+            playVoice(src);
           }
           else if (ev === 'error') { ok = false; out.append(h('div', { class: 'err' }, d.error || 'erro')); }
           $('#log').scrollTop = 1e9;
@@ -401,7 +416,7 @@ async function send(text) {
 $('#chat-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const t = $('#msg').value.trim(); if (!t) return;
-  $('#msg').value = ''; send(t);
+  unlockVoice(); $('#msg').value = ''; send(t);
 });
 $('#msg').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#chat-form').requestSubmit(); }
