@@ -3,6 +3,7 @@
 use std::{path::Path, sync::Arc};
 
 use serde_json::json;
+use sietch_common::AgentId;
 use sietch_guardrails::{Decision, Guardrails};
 use sietch_model::ToolCall;
 use sietch_tools::{InMemorySystem, LocalMachine, Tools};
@@ -179,7 +180,7 @@ async fn bad_input_unknown_tools_and_relative_paths_are_errors_that_never_run() 
         let result = tools.run(&bad).await;
         assert!(result.is_error, "{bad:?}");
         assert!(
-            matches!(tools.judge(&bad).await, Decision::Deny(_)),
+            matches!(tools.judge(AgentId::Liet, &bad).await, Decision::Deny(_)),
             "{bad:?}"
         );
     }
@@ -195,25 +196,33 @@ async fn a_symlink_out_of_the_allowed_root_is_judged_where_it_lands() -> anyhow:
     let tools = tools_allowing(&allowed.path().canonicalize()?)?;
 
     let through_link = call("read", &json!({"path": allowed.path().join("link/secret")}));
-    assert!(matches!(tools.judge(&through_link).await, Decision::Ask(_)));
+    assert!(matches!(
+        tools.judge(AgentId::Liet, &through_link).await,
+        Decision::Ask(_)
+    ));
 
     let climbing = call(
         "read",
         &json!({"path": allowed.path().join("link/../../etc/hosts")}),
     );
-    assert!(matches!(tools.judge(&climbing).await, Decision::Ask(_)));
+    assert!(matches!(
+        tools.judge(AgentId::Liet, &climbing).await,
+        Decision::Ask(_)
+    ));
 
     let inside = allowed.path().join("notes.md");
     std::fs::write(&inside, "n")?;
     assert_eq!(
-        tools.judge(&call("read", &json!({"path": inside}))).await,
+        tools
+            .judge(AgentId::Liet, &call("read", &json!({"path": inside})))
+            .await,
         Decision::Allow
     );
     let new_file = call(
         "write",
         &json!({"path": allowed.path().join("new/deep/file"), "content": "x"}),
     );
-    assert_eq!(tools.judge(&new_file).await, Decision::Allow);
+    assert_eq!(tools.judge(AgentId::Liet, &new_file).await, Decision::Allow);
     Ok(())
 }
 

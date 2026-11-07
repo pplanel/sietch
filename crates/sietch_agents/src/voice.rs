@@ -6,7 +6,7 @@ use std::{path::Path, sync::Arc};
 
 use serde::Deserialize;
 use serde_json::json;
-use sietch_common::error_chain;
+use sietch_common::{AgentId, error_chain};
 use sietch_guardrails::{Action, Decision, Replica};
 use sietch_model::{ToolCall, ToolSpec};
 use sietch_voice::{Speech, SpeechProvider, SpeechRequest};
@@ -79,9 +79,10 @@ impl Voice {
         Ok(input.text)
     }
 
-    /// What the guardrails say about saying `text`, for `project`.
-    pub(crate) fn judge(&self, text: &str, project: Option<&Path>) -> Decision {
+    /// What the guardrails say about `agent` saying `text`, for `project`.
+    pub(crate) fn judge(&self, agent: AgentId, text: &str, project: Option<&Path>) -> Decision {
         self.guardrails.current().decide_for(
+            agent,
             &Action::Speak {
                 text: text.to_owned(),
             },

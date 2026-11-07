@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use sietch_common::AgentId;
 use sietch_guardrails::{Action, Decision, Effect, Guardrails, ProjectRule, Replica, Rule};
 
 const BASE: &str = r#"{"rules": [
@@ -34,35 +35,69 @@ fn run(command: &str) -> Action {
 fn the_first_matching_rule_decides() -> anyhow::Result<()> {
     let guardrails = guardrails()?;
     assert_eq!(
-        guardrails.decide(&read("/work/project/src/main.rs")),
+        guardrails.decide(AgentId::Liet, &read("/work/project/src/main.rs")),
         Decision::Allow
     );
     assert_eq!(
-        guardrails.decide(&read("/work/secrets/key")),
+        guardrails.decide(AgentId::Liet, &read("/work/secrets/key")),
         Decision::Deny("secrets are off limits".into())
     );
     assert_eq!(
-        guardrails.decide(&Action::Write {
-            path: PathBuf::from("/work/notes.md")
-        }),
+        guardrails.decide(
+            AgentId::Liet,
+            &Action::Write {
+                path: PathBuf::from("/work/notes.md")
+            }
+        ),
         Decision::Ask("no rule covers this write".into())
     );
     Ok(())
 }
 
 #[test]
+fn a_rule_that_names_agents_covers_only_them() -> anyhow::Result<()> {
+    let guardrails = Guardrails::from_json(
+        r#"{"rules": [
+            {"effect": "allow", "agents": ["liet", "duncan"], "actions": ["speak"]},
+            {"effect": "allow", "actions": ["read"], "under": "/work"}
+        ]}"#,
+    )?;
+    let speak = Action::Speak { text: "oi".into() };
+    assert_eq!(guardrails.decide(AgentId::Liet, &speak), Decision::Allow);
+    assert_eq!(guardrails.decide(AgentId::Duncan, &speak), Decision::Allow);
+    assert_eq!(
+        guardrails.decide(AgentId::Thufir, &speak),
+        Decision::Ask("no rule covers this speak".into())
+    );
+    assert_eq!(
+        guardrails.decide(AgentId::Thufir, &read("/work/a")),
+        Decision::Allow,
+        "a rule that names no agent covers every agent"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_unknown_agent_in_a_rule_is_refused() {
+    assert!(
+        Guardrails::from_json(r#"{"rules": [{"effect": "allow", "agents": ["paul"]}]}"#).is_err(),
+        "a misspelled agent must not silently match nothing"
+    );
+}
+
+#[test]
 fn a_path_that_climbs_out_is_judged_where_it_lands() -> anyhow::Result<()> {
     let guardrails = guardrails()?;
     assert_eq!(
-        guardrails.decide(&read("/work/project/../secrets/key")),
+        guardrails.decide(AgentId::Liet, &read("/work/project/../secrets/key")),
         Decision::Deny("secrets are off limits".into())
     );
     assert!(matches!(
-        guardrails.decide(&read("/work/../etc/passwd")),
+        guardrails.decide(AgentId::Liet, &read("/work/../etc/passwd")),
         Decision::Ask(_)
     ));
     assert!(matches!(
-        guardrails.decide(&read("relative/path")),
+        guardrails.decide(AgentId::Liet, &read("relative/path")),
         Decision::Ask(_)
     ));
     Ok(())
@@ -71,17 +106,20 @@ fn a_path_that_climbs_out_is_judged_where_it_lands() -> anyhow::Result<()> {
 #[test]
 fn commands_match_by_whole_word_and_never_smuggle_another() -> anyhow::Result<()> {
     let guardrails = guardrails()?;
-    assert_eq!(guardrails.decide(&run("cargo test")), Decision::Allow);
+    assert_eq!(
+        guardrails.decide(AgentId::Liet, &run("cargo test")),
+        Decision::Allow
+    );
     assert!(matches!(
-        guardrails.decide(&run("cargotest")),
+        guardrails.decide(AgentId::Liet, &run("cargotest")),
         Decision::Ask(_)
     ));
     assert_eq!(
-        guardrails.decide(&run("git push origin main")),
+        guardrails.decide(AgentId::Liet, &run("git push origin main")),
         Decision::Ask("pushing is Pedro's call".into())
     );
     assert!(matches!(
-        guardrails.decide(&run("rm -rf /work")),
+        guardrails.decide(AgentId::Liet, &run("rm -rf /work")),
         Decision::Deny(_)
     ));
     for smuggled in [
@@ -90,7 +128,10 @@ fn commands_match_by_whole_word_and_never_smuggle_another() -> anyhow::Result<()
         "cargo $(rm -rf ~)",
     ] {
         assert!(
-            !matches!(guardrails.decide(&run(smuggled)), Decision::Allow),
+            !matches!(
+                guardrails.decide(AgentId::Liet, &run(smuggled)),
+                Decision::Allow
+            ),
             "{smuggled}"
         );
     }
@@ -100,7 +141,7 @@ fn commands_match_by_whole_word_and_never_smuggle_another() -> anyhow::Result<()
 #[test]
 fn an_empty_base_leaves_everything_to_pedro() {
     assert!(matches!(
-        Guardrails::default().decide(&read("/work/a")),
+        Guardrails::default().decide(AgentId::Liet, &read("/work/a")),
         Decision::Ask(_)
     ));
 }
@@ -118,6 +159,7 @@ fn an_invalid_base_is_an_error() {
 fn rule(effect: Effect, under: Option<&str>) -> Rule {
     Rule {
         effect,
+        agents: Vec::new(),
         actions: Vec::new(),
         under: under.map(PathBuf::from),
         command: None,
@@ -135,15 +177,15 @@ fn a_project_rule_applies_only_under_its_project() -> anyhow::Result<()> {
         rule: rule(Effect::Allow, None),
     }]);
     assert_eq!(
-        guardrails.decide(&write("/work/notes/today.md")),
+        guardrails.decide(AgentId::Liet, &write("/work/notes/today.md")),
         Decision::Allow
     );
     assert!(matches!(
-        guardrails.decide(&write("/work/other/today.md")),
+        guardrails.decide(AgentId::Liet, &write("/work/other/today.md")),
         Decision::Ask(_)
     ));
     assert!(matches!(
-        guardrails.decide(&write("/work/notes-old/x.md")),
+        guardrails.decide(AgentId::Liet, &write("/work/notes-old/x.md")),
         Decision::Ask(_)
     ));
     Ok(())
@@ -154,11 +196,14 @@ fn a_replaced_replica_decides_anew_without_rebuilding_who_holds_it() -> anyhow::
     let replica = Replica::new(Guardrails::default());
     let held = replica.clone();
     assert!(matches!(
-        held.current().decide(&read("/work/a")),
+        held.current().decide(AgentId::Liet, &read("/work/a")),
         Decision::Ask(_)
     ));
     replica.replace(guardrails()?);
-    assert_eq!(held.current().decide(&read("/work/a")), Decision::Allow);
+    assert_eq!(
+        held.current().decide(AgentId::Liet, &read("/work/a")),
+        Decision::Allow
+    );
     Ok(())
 }
 
@@ -172,11 +217,11 @@ fn a_session_project_takes_the_rules_of_the_project_holding_it_only() -> anyhow:
     let elsewhere = Path::new("/notes");
 
     assert_eq!(
-        guardrails.decide_for(&read("/data/a"), Some(inside)),
+        guardrails.decide_for(AgentId::Liet, &read("/data/a"), Some(inside)),
         Decision::Allow
     );
     assert!(matches!(
-        guardrails.decide_for(&read("/data/a"), Some(elsewhere)),
+        guardrails.decide_for(AgentId::Liet, &read("/data/a"), Some(elsewhere)),
         Decision::Ask(_)
     ));
     Ok(())
@@ -189,7 +234,7 @@ fn no_project_rule_loosens_a_base_deny() -> anyhow::Result<()> {
         rule: rule(Effect::Allow, None),
     }]);
     assert_eq!(
-        guardrails.decide(&read("/work/secrets/key")),
+        guardrails.decide(AgentId::Liet, &read("/work/secrets/key")),
         Decision::Deny("secrets are off limits".into())
     );
     let everywhere = ProjectRule {
@@ -206,21 +251,21 @@ fn speaking_is_its_own_action_matched_by_kind_never_by_path() -> anyhow::Result<
         text: "Bom dia, Pedro.".into(),
     };
     assert_eq!(
-        guardrails()?.decide(&speak),
+        guardrails()?.decide(AgentId::Liet, &speak),
         Decision::Ask("no rule covers this speak".into())
     );
 
     let under_root = Guardrails::from_json(r#"{"rules": [{"effect": "allow", "under": "/"}]}"#)?;
     assert_eq!(
-        under_root.decide(&speak),
+        under_root.decide(AgentId::Liet, &speak),
         Decision::Ask("no rule covers this speak".into())
     );
 
     let allowed =
         Guardrails::from_json(r#"{"rules": [{"effect": "allow", "actions": ["speak"]}]}"#)?;
-    assert_eq!(allowed.decide(&speak), Decision::Allow);
+    assert_eq!(allowed.decide(AgentId::Liet, &speak), Decision::Allow);
     assert_eq!(
-        allowed.decide(&read("/work/a")),
+        allowed.decide(AgentId::Liet, &read("/work/a")),
         Decision::Ask("no rule covers this read".into())
     );
     Ok(())

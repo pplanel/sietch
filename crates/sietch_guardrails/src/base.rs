@@ -6,6 +6,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use sietch_common::AgentId;
 
 use crate::{Action, ActionKind};
 
@@ -48,6 +49,9 @@ pub enum Effect {
 pub struct Rule {
     /// What happens to a matching action.
     pub effect: Effect,
+    /// The agents it covers; every agent when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agents: Vec<AgentId>,
     /// The kinds of action it covers; every kind when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<ActionKind>,
@@ -149,20 +153,25 @@ impl Guardrails {
         &self.projects
     }
 
-    /// The decision for `action`. The base's `deny` rules come first, since they are hard
-    /// definitions no project loosens; then the rules of the project the action falls in, as
-    /// Pedro approved them for it; then the rest of the base. The first rule that matches
-    /// decides; when none does, Pedro decides.
+    /// The decision for `action`, taken by `agent`. The base's `deny` rules come first, since
+    /// they are hard definitions no project loosens; then the rules of the project the action
+    /// falls in, as Pedro approved them for it; then the rest of the base. The first rule that
+    /// covers the agent and matches decides; when none does, Pedro decides.
     #[must_use]
-    pub fn decide(&self, action: &Action) -> Decision {
-        self.decide_for(action, None)
+    pub fn decide(&self, agent: AgentId, action: &Action) -> Decision {
+        self.decide_for(agent, action, None)
     }
 
-    /// The decision for `action` taken for `project`: only the rules of that project, or of a
-    /// project holding it, come ahead of the base, as a session works in one project. Without a
-    /// project, the rules of whichever project the action falls in apply.
+    /// The decision for `action`, taken by `agent` for `project`: only the rules of that
+    /// project, or of a project holding it, come ahead of the base, as a session works in one
+    /// project. Without a project, the rules of whichever project the action falls in apply.
     #[must_use]
-    pub fn decide_for(&self, action: &Action, project: Option<&std::path::Path>) -> Decision {
+    pub fn decide_for(
+        &self,
+        agent: AgentId,
+        action: &Action,
+        project: Option<&std::path::Path>,
+    ) -> Decision {
         let path = action.path();
         let (denies, rest): (Vec<&Rule>, Vec<&Rule>) = self
             .base
@@ -182,7 +191,7 @@ impl Guardrails {
             .into_iter()
             .chain(projects)
             .chain(rest)
-            .find(|rule| rule.matches(action))
+            .find(|rule| rule.matches(agent, action))
             .map_or_else(
                 || Decision::Ask(format!("no rule covers this {}", action.kind())),
                 |rule| {
@@ -265,7 +274,8 @@ impl Rule {
         None
     }
 
-    fn matches(&self, action: &Action) -> bool {
+    fn matches(&self, agent: AgentId, action: &Action) -> bool {
+        let who = self.agents.is_empty() || self.agents.contains(&agent);
         let kind = self.actions.is_empty() || self.actions.contains(&action.kind());
         let under = self.under.as_ref().is_none_or(|root| {
             action
@@ -281,7 +291,7 @@ impl Rule {
             || action
                 .command()
                 .is_none_or(|command| !command.contains(SHELL_CONTROL));
-        kind && under && command && safe
+        who && kind && under && command && safe
     }
 }
 

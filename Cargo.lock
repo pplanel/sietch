@@ -3662,6 +3662,7 @@ dependencies = [
  "my-workspace-hack",
  "serde",
  "serde_json",
+ "sietch_common",
  "thiserror 2.0.21",
 ]
 
@@ -3779,6 +3780,7 @@ dependencies = [
  "my-workspace-hack",
  "serde",
  "serde_json",
+ "sietch_common",
  "sietch_guardrails",
  "sietch_model",
  "tempfile",

@@ -9,6 +9,7 @@ use std::{
 
 use serde::Deserialize;
 use serde_json::json;
+use sietch_common::AgentId;
 use sietch_guardrails::{Action, Decision, Replica};
 use sietch_model::{ToolCall, ToolResult, ToolSpec};
 
@@ -259,22 +260,28 @@ impl Tools {
         )
     }
 
-    /// What the guardrails say about `call`, judged on where its path really lands, symlinks
-    /// followed. A call that cannot be read or resolved is refused.
-    pub async fn judge(&self, call: &ToolCall) -> Decision {
+    /// What the guardrails say about `call` made by `agent`, judged on where its path really
+    /// lands, symlinks followed. A call that cannot be read or resolved is refused.
+    pub async fn judge(&self, agent: AgentId, call: &ToolCall) -> Decision {
         match self.prepare(call).await {
-            Ok(prepared) => self.judge_prepared(&prepared, None),
+            Ok(prepared) => self.judge_prepared(agent, &prepared, None),
             Err(error) => Decision::Deny(error.to_string()),
         }
     }
 
-    /// What the guardrails say about `prepared`, made for `project`: only that project's rules
-    /// apply ahead of the base; without a project, those of the project it falls in.
+    /// What the guardrails say about `prepared`, made by `agent` for `project`: only that
+    /// project's rules apply ahead of the base; without a project, those of the project it falls
+    /// in.
     #[must_use]
-    pub fn judge_prepared(&self, prepared: &Prepared, project: Option<&Path>) -> Decision {
+    pub fn judge_prepared(
+        &self,
+        agent: AgentId,
+        prepared: &Prepared,
+        project: Option<&Path>,
+    ) -> Decision {
         self.guardrails
             .current()
-            .decide_for(&prepared.call.action(), project)
+            .decide_for(agent, &prepared.call.action(), project)
     }
 
     /// What `prepared` would do, for Pedro to approve: the tool and where it acts (for `shell`,

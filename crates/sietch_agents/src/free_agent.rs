@@ -399,7 +399,7 @@ impl FreeAgent {
         let text =
             Voice::words(call).map_err(|error| format!("invalid input for speak: {error}"))?;
         settle(
-            voice.judge(&text, project),
+            voice.judge(agent, &text, project),
             self.approvals.as_ref(),
             agent,
             Voice::describe(&text),

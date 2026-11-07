@@ -63,7 +63,7 @@ pub async fn guard(
         .prepare(call)
         .await
         .map_err(|error| format!("refused by the guardrails: {error}"))?;
-    let decision = tools.judge_prepared(&prepared, project);
+    let decision = tools.judge_prepared(agent, &prepared, project);
     settle(decision, approvals, agent, Tools::describe(&prepared))
         .await
         .map(|()| prepared)

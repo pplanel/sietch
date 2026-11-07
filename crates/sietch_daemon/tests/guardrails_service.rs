@@ -13,7 +13,7 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sietch_approvals::{ApprovalId, Approvals, InMemoryNotifier};
 use sietch_auth::InMemoryAuth;
-use sietch_common::{FixedClock, Timestamp};
+use sietch_common::{AgentId, FixedClock, Timestamp};
 use sietch_daemon::{
     GuardrailsService, Health, Registry, Service, ServiceError, ServiceHealth, SupervisionPolicy,
     Supervisor,
@@ -93,7 +93,10 @@ fn write(path: &str) -> Action {
 async fn a_change_to_the_base_takes_effect_without_a_restart() -> anyhow::Result<()> {
     let world = world().await?;
     assert!(matches!(
-        world.replica.current().decide(&write("/w/a")),
+        world
+            .replica
+            .current()
+            .decide(AgentId::Liet, &write("/w/a")),
         Decision::Ask(_)
     ));
 
@@ -107,7 +110,10 @@ async fn a_change_to_the_base_takes_effect_without_a_restart() -> anyhow::Result
 
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
-        world.replica.current().decide(&write("/w/a")),
+        world
+            .replica
+            .current()
+            .decide(AgentId::Liet, &write("/w/a")),
         Decision::Allow
     );
     let (_, shown) = send(&world.router, "GET", "/guardrails", &Value::Null).await?;
@@ -128,7 +134,10 @@ async fn a_project_rule_applies_to_its_project_only_after_pedro_says_yes() -> an
     assert_eq!(status, StatusCode::ACCEPTED);
     world.service.sync().await?;
     assert!(matches!(
-        world.replica.current().decide(&write("/w/notes/a")),
+        world
+            .replica
+            .current()
+            .decide(AgentId::Liet, &write("/w/notes/a")),
         Decision::Ask(_)
     ));
 
@@ -137,11 +146,17 @@ async fn a_project_rule_applies_to_its_project_only_after_pedro_says_yes() -> an
     world.service.sync().await?;
 
     assert_eq!(
-        world.replica.current().decide(&write("/w/notes/a")),
+        world
+            .replica
+            .current()
+            .decide(AgentId::Liet, &write("/w/notes/a")),
         Decision::Allow
     );
     assert!(matches!(
-        world.replica.current().decide(&write("/w/other/a")),
+        world
+            .replica
+            .current()
+            .decide(AgentId::Liet, &write("/w/other/a")),
         Decision::Ask(_)
     ));
     assert_eq!(world.replica.current().projects().len(), 1);
