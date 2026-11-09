@@ -35,7 +35,9 @@ i18n-embed = { version = "0.16", features = ["filesystem-assets", "fluent-system
 indexmap = { version = "2" }
 log = { version = "0.4", default-features = false, features = ["std"] }
 memchr = { version = "2" }
-num-traits = { version = "0.2", default-features = false, features = ["i128", "libm", "std"] }
+num-complex = { version = "0.4" }
+num-integer = { version = "0.1", features = ["i128"] }
+num-traits = { version = "0.2", features = ["i128", "libm"] }
 once_cell = { version = "1" }
 percent-encoding = { version = "2" }
 rand_core = { version = "0.6", default-features = false, features = ["std"] }

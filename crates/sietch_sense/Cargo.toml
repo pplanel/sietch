@@ -1,0 +1,23 @@
+[package]
+name = "sietch_sense"
+description = "The sensory domain of the sietch: media types, sensory traits, audio ring, VAD, wire protocol and in-memory fakes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+bytes = { workspace = true }
+futures = { workspace = true }
+rtrb = { workspace = true }
+rubato = { workspace = true }
+sietch_common = { workspace = true }
+thiserror = { workspace = true }
+my-workspace-hack.workspace = true
+
+[dev-dependencies]
+stats_alloc = { workspace = true }
+
+[lints]
+workspace = true
