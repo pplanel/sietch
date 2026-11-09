@@ -278,6 +278,10 @@
           shellHook = ''
             export DUCKDB_LIB_DIR="${pkgs.duckdb.core}/lib"
             export DUCKDB_INCLUDE_DIR="${pkgs.duckdb.core.dev}/include"
+            export CORGI_RUST_TOOLCHAIN="/nix/store/jhys5ypgyv77n2nya0xjplan95zqmyi5-rust-default-1.99.1" # dir com bin/rustc e bin/cargo
+            export CORGI_CC="/nix/store/8z7gv889g2cxbvmwcibdzvmikllc51qv-clang-wrapper-21.1.8/bin/clang"  # tem que ser clang
+            export CORGI_STORE="$HOME/.cache/corgi-trial"                                                 # em vez de /Users/Shared/corgi
+
           '';
         };
       }

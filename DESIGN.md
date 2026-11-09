@@ -105,7 +105,7 @@ flowchart LR
 | Events | Sources that wake the free agent (NATS JetStream is one adapter, consumed only by the principal). | `EventSource` | [D] 22; ADR 0009 |
 | Middleware | Hooks before and after a turn and a tool. | `Hook` | [D] 48 |
 | Observability | Tokens, cache, summarized reasoning, cost ledger. | — | [D] 20, 48 |
-| Model | Only Anthropic in v1. | `ModelProvider` | [D] 42 |
+| Model | Anthropic/Gemini | `ModelProvider` | [D] 42 |
 | History | Write and read; reading becomes a search capability, and the context receives only what was found. | `HistoryWriter`, `HistoryReader` | [D] 25, 53 |
 | Subagents | Workers without identity, defined by an `agent.md` from the catalog (the same artifact as the profile); the independent agent is one without a parent. | — | [D] 43, 65 |
 
