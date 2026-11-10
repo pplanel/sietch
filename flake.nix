@@ -60,9 +60,9 @@
         craneLibCoverage = (crane.mkLib pkgs).overrideToolchain rustCoverageToolchain;
 
         # 3. Base workspace source for dependency caching and workspace-wide checks
-        # Non-Cargo files the crates embed with `include_str!` (the dashboard page);
-        # crane's Cargo-only filters would drop them from the sandbox.
-        embeddedFiles = lib.fileset.fileFilter (file: file.hasExt "html") ./crates;
+        # Non-Cargo files the crates embed with `include_str!` (the dashboard page, the GUI's
+        # design tokens); crane's Cargo-only filters would drop them from the sandbox.
+        embeddedFiles = lib.fileset.fileFilter (file: file.hasExt "html" || file.name == "tokens.json") ./crates;
         src = lib.fileset.toSource {
           root = ./.;
           fileset = lib.fileset.union (craneLib.fileset.commonCargoSources ./.) embeddedFiles;
@@ -160,6 +160,7 @@
                 (craneLib.fileset.commonCargoSources ./crates/sietch_context)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_daemon)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_guardrails)
+                (craneLib.fileset.commonCargoSources ./crates/sietch_gui)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_history)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_identity)
                 (craneLib.fileset.commonCargoSources ./crates/sietch_model)

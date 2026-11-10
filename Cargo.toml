@@ -46,6 +46,7 @@ sietch_common = { path = "crates/sietch_common" }
 sietch_context = { path = "crates/sietch_context" }
 sietch_daemon = { path = "crates/sietch_daemon" }
 sietch_guardrails = { path = "crates/sietch_guardrails" }
+sietch_gui = { path = "crates/sietch_gui" }
 sietch_history = { path = "crates/sietch_history" }
 sietch_identity = { path = "crates/sietch_identity" }
 sietch_model = { path = "crates/sietch_model" }
@@ -78,6 +79,8 @@ duckdb = { version = "1.20000.0", default-features = false, features = [
 clap = { version = "4.6.7", features = ["derive"] }
 # `Stream`, `BoxStream`/`BoxFuture` for the dyn-compatible async traits.
 futures = "0.3.34"
+# The desktop harness and dashboard UI (GPUI, with its component library), inside sietch_gui only; a GUI toolkit is not a few lines of code.
+gpui-kit = "0.9.1"
 # The Anthropic client, used only inside sietch_model's `ModelProvider` implementation.
 rig-core = { version = "0.44.0", features = ["reqwest"] }
 # API token and Anthropic key never reach `Debug` or logs.
