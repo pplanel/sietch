@@ -4,7 +4,10 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use sietch_state::{DuckDbDurable, Expected, InMemoryDurable, Key, State, StateError};
+#[cfg(feature = "duckdb")]
+use sietch_state::DuckDbDurable;
+use sietch_state::{Expected, InMemoryDurable, Key, State, StateError};
+#[cfg(feature = "duckdb")]
 use sietch_storage::{DuckDb, StorageBackend as _};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,6 +164,7 @@ async fn a_kept_state_comes_back_after_a_restart() -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "duckdb")]
 #[tokio::test]
 async fn the_state_is_kept_in_duckdb_across_connections() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
@@ -203,6 +207,7 @@ async fn no_version_given_before_a_restart_is_given_again() -> anyhow::Result<()
     Ok(())
 }
 
+#[cfg(feature = "duckdb")]
 #[tokio::test]
 async fn no_version_given_before_a_restart_is_given_again_in_duckdb() -> anyhow::Result<()> {
     let dir = tempfile::tempdir()?;
