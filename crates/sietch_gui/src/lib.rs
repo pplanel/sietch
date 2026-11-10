@@ -2,6 +2,7 @@
 //!
 //! One crate, each part a module; a module that earns a boundary becomes a crate.
 
+pub mod client;
 pub mod shell;
 pub mod theme;
 

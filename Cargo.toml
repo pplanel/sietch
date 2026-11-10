@@ -46,7 +46,6 @@ sietch_common = { path = "crates/sietch_common" }
 sietch_context = { path = "crates/sietch_context" }
 sietch_daemon = { path = "crates/sietch_daemon" }
 sietch_guardrails = { path = "crates/sietch_guardrails" }
-sietch_gui = { path = "crates/sietch_gui" }
 sietch_history = { path = "crates/sietch_history" }
 sietch_identity = { path = "crates/sietch_identity" }
 sietch_model = { path = "crates/sietch_model" }

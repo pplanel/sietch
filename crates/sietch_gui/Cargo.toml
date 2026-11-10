@@ -12,13 +12,18 @@ name = "sietch-gui"
 path = "src/main.rs"
 
 [dependencies]
+futures = { workspace = true }
 gpui-kit = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sietch_approvals = { workspace = true }
+sietch_common = { workspace = true }
+sietch_guardrails = { workspace = true }
+sietch_observability = { workspace = true }
+thiserror = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 my-workspace-hack.workspace = true
-
-[dev-dependencies]
-serde_json = { workspace = true }
 
 [lints]
 workspace = true
