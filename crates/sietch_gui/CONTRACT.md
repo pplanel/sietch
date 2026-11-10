@@ -140,17 +140,26 @@ daemon lists only the pending ones. **proposed**: the answered and expired ones 
 - **proposed**: the structured `action` behind `what`, so a persistent approval can become a rule
   without parsing text.
 
+An approval is **the action plus the agent that requests it**. Pedro answers it with one of three
+things: approve, deny (with an optional comment), or **persist** the answer, whether it was an
+approval or a denial.
+
 `Answer` (`POST /approvals/{id}`). **existing**: `approve`, `reason`. **proposed**: `persistent`.
 
 ```json
 {"approve": true}
 {"approve": false, "reason": "no"}
 {"approve": true, "persistent": true}
+{"approve": false, "reason": "never from this agent", "persistent": true}
 ```
 
-`Answered`: `{"answered": "<id>"}` (**existing**), plus `"rule": Rule` when a persistent approval
-added one (**proposed**). `404` unknown, `409` already answered, `410` expired, `400` for a
-persistent refusal or an approval with no agent or no action to turn into a rule.
+A persistent answer adds a rule tied to the asking agent: an `allow` rule for a persistent approval,
+a `deny` rule for a persistent denial (the comment becomes the rule's `reason`).
+
+`Answered`: `{"answered": "<id>"}` (**existing**), plus `"rule": Rule` when a persistent answer
+added one (**proposed**). `404` unknown, `409` already answered, `410` expired, `400` when a
+persistent answer cannot become a rule: the approval has no agent, or no structured action to
+turn into a rule.
 
 **Semantics the GUI relies on**: while a call waits for an approval, the turn's stream stalls until
 the approval is answered (§4.1 `approval_requested` makes that visible).
@@ -170,9 +179,17 @@ the approval is answered (§4.1 `approval_requested` makes that visible).
 `Rule` is `sietch_guardrails::Rule` (`deny_unknown_fields`). A rule's `command` matches by **prefix of
 the whole word**, and `under` confines the working directory: a persistent approval of `cargo test`
 therefore allows every command starting with `cargo`, not only that one. The GUI says so in its
-wording ("commands starting with…"). **proposed**: `AgentRule` ties a rule to the agent that asked,
-stored under `guardrails/agents/{approval id}`, and the decision takes the asking agent into
-account. The unmerged `feat/voice` branch adds an `agents` field to `Rule` itself: reconcile the
+wording ("commands starting with…"). **proposed**: `AgentRule` ties a rule (`allow` or `deny`) to the
+agent that asked, stored under `guardrails/agents/{approval id}`, and the decision takes the
+asking agent into account.
+
+**Open (a design question for the daemon, not settled here):** where an agent rule sits in the
+decision order. Today `Guardrails::decide_for` takes the base's `deny` rules first (hard definitions
+no project loosens), then the rules of the project the action falls in, then the rest of the base;
+the first rule that matches decides, and when none does Pedro is asked. The natural place for an
+agent rule is beside the project rules, after the base's `deny`s, so a persistent approval can never
+loosen a hard definition. A persistent denial is then a `deny` that is only as hard as the project
+rules are. The unmerged `feat/voice` branch adds an `agents` field to `Rule` itself: reconcile the
 two before implementing.
 
 ## 4. Streams

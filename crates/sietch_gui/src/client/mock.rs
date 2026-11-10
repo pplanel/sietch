@@ -385,9 +385,9 @@ impl MockClient {
     }
 }
 
-/// The rule a persistent approval adds: an `allow` for the action approved, tied to the agent that
-/// asked. For a command the rule matches the text it starts with, as the daemon's rules do, and
-/// `under` confines the directory it runs in.
+/// The rule a persistent answer adds: an `allow` for the action approved or a `deny` for the one
+/// refused (carrying the comment), tied to the agent that asked. For a command the rule matches the
+/// text it starts with, as the daemon's rules do, and `under` confines the directory it runs in.
 fn persistent_rule(
     entry: &ApprovalView,
     action: Option<&Action>,
@@ -397,9 +397,6 @@ fn persistent_rule(
         reason: reason.to_owned(),
     };
     let approval = &entry.approval;
-    if !answer.approve {
-        return Err(invalid("only an approval can be persistent"));
-    }
     if approval.kind != ApprovalKind::Action {
         return Err(invalid("only the approval of an action can be persistent"));
     }
@@ -418,11 +415,19 @@ fn persistent_rule(
     Ok(AgentRule {
         agent,
         rule: Rule {
-            effect: Effect::Allow,
+            effect: if answer.approve {
+                Effect::Allow
+            } else {
+                Effect::Deny
+            },
             actions: vec![action.kind()],
             under: Some(under),
             command,
-            reason: Some(format!("approved as persistent: {}", approval.what)),
+            reason: Some(match (answer.approve, &answer.reason) {
+                (true, _) => format!("approved as persistent: {}", approval.what),
+                (false, Some(comment)) => format!("refused as persistent: {comment}"),
+                (false, None) => format!("refused as persistent: {}", approval.what),
+            }),
         },
         approval: approval.id,
     })
@@ -1112,34 +1117,45 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_cannot_be_persistent_and_leaves_the_approval_waiting() {
+    fn a_persistent_refusal_adds_a_deny_rule_tied_to_the_agent_that_asked() {
         let client = MockClient::empty(clock()).with_turn(vec![Step::Ask(ask())]);
         let session = open(&client, AgentId::Liet);
         let mut stream = client.turn(session, "go".to_owned());
         let (_, approval) = until_asked(&mut stream);
 
-        let persistent_refusal = Answer {
-            approve: false,
-            reason: None,
-            persistent: true,
-        };
-        assert!(matches!(
-            block_on(client.answer(approval, persistent_refusal)),
-            Err(ClientError::Invalid { .. })
-        ));
-        assert_eq!(status_of(&client, approval), ApprovalStatus::Pending);
+        let answered = block_on(client.answer(
+            approval,
+            Answer::refuse_always(Some("too risky".to_owned())),
+        ))
+        .expect("answered");
+        let rule = answered
+            .rule
+            .expect("a persistent refusal returns its rule");
+        assert_eq!(rule.effect, Effect::Deny);
+        assert_eq!(rule.actions, vec![ActionKind::Run]);
+        assert_eq!(rule.command.as_deref(), Some("cargo test"));
         assert_eq!(
-            block_on(client.guardrails()).expect("guardrails"),
-            GuardrailsView::default()
+            rule.reason.as_deref(),
+            Some("refused as persistent: too risky")
         );
 
-        // The turn still waits, and a proper answer still works.
-        block_on(client.answer(approval, Answer::approve())).expect("answered");
-        assert!(
-            block_on(stream.collect::<Vec<_>>())
-                .iter()
-                .all(Result::is_ok)
+        let guardrails = block_on(client.guardrails()).expect("guardrails");
+        assert_eq!(
+            guardrails.agents,
+            vec![AgentRule {
+                agent: AgentId::Liet,
+                rule,
+                approval
+            }]
         );
+        assert_eq!(
+            status_of(&client, approval),
+            ApprovalStatus::Refused {
+                reason: "too risky".to_owned()
+            }
+        );
+        let rest: Vec<_> = block_on(stream.collect());
+        assert!(rest.iter().all(Result::is_ok));
     }
 
     #[test]

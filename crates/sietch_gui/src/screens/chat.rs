@@ -4,7 +4,7 @@
 //! rows, drawn by the kit's message scroller. The screen holds no layout of its own; every part
 //! is a kit component.
 
-mod model;
+pub(crate) mod model;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -840,6 +840,14 @@ impl ChatScreen {
                             .outline()
                             .danger()
                             .label("Refuse"),
+                    ))
+                    .child(answer(
+                        "Do not run it, and refuse it again for this agent",
+                        || Answer::refuse_always(None),
+                        Button::new(id("refuse-always", ix, step))
+                            .outline()
+                            .danger()
+                            .label("Refuse always"),
                     )),
             )
             .children(

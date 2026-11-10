@@ -87,13 +87,14 @@ pub trait Client: Send + Sync + fmt::Debug {
     /// [`ClientError::Unauthenticated`] or [`ClientError::Unavailable`].
     fn approvals(&self) -> BoxFuture<'_, Result<Vec<ApprovalView>, ClientError>>;
 
-    /// Answer an approval. A turn that waits on it goes on. A persistent approval also adds a
-    /// rule to the guardrails, which comes back in [`Answered`].
+    /// Answer an approval. A turn that waits on it goes on. A persistent answer, an approval or a
+    /// refusal, also adds a rule to the guardrails (`allow` or `deny`), which comes back in
+    /// [`Answered`].
     ///
     /// # Errors
     /// [`ClientError::NotFound`]; [`ClientError::Conflict`] when it was already answered;
-    /// [`ClientError::Gone`] when it expired; [`ClientError::Invalid`] when a refusal is
-    /// persistent, or the approval has no agent or no action to turn into a rule.
+    /// [`ClientError::Gone`] when it expired; [`ClientError::Invalid`] when the approval
+    /// is persistent but has no agent or no action to turn into a rule.
     fn answer(
         &self,
         approval: ApprovalId,

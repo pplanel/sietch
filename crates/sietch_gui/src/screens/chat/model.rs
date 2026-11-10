@@ -262,9 +262,9 @@ mod tests {
         );
         assert_eq!(
             approval_error_text(&ClientError::Invalid {
-                reason: "a refusal cannot be persistent".to_owned()
+                reason: "the approval has no action to turn into a rule".to_owned()
             }),
-            "the daemon refused this answer: a refusal cannot be persistent"
+            "the daemon refused this answer: the approval has no action to turn into a rule"
         );
         assert_eq!(
             approval_error_text(&ClientError::Unauthenticated),

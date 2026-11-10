@@ -35,9 +35,10 @@ pub struct Answer {
     /// Why, shown to the agent when refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// Approve and remember it: the daemon adds an `allow` rule to the guardrails state, tied to
-    /// the agent that asked and covering the action that was approved, so the same request is not
-    /// asked again. Only an approval of an action can be persistent.
+    /// Remember it: the daemon adds a rule to the guardrails state, tied to the agent that asked
+    /// and covering the action, so the same request is not asked again. An approval adds an
+    /// `allow` rule, a refusal a `deny` rule (the reason is the rule's). Only an approval of an
+    /// action can be persistent.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub persistent: bool,
 }
@@ -59,6 +60,17 @@ impl Answer {
         Self {
             approve: true,
             reason: None,
+            persistent: true,
+        }
+    }
+
+    /// Refuse, and add a `deny` rule so the agent is not allowed it again, saying why when
+    /// `reason` is given.
+    #[must_use]
+    pub const fn refuse_always(reason: Option<String>) -> Self {
+        Self {
+            approve: false,
+            reason,
             persistent: true,
         }
     }
@@ -141,6 +153,10 @@ mod tests {
         assert_eq!(
             serde_json::to_value(Answer::approve_always()).expect("serializes"),
             json!({"approve": true, "persistent": true})
+        );
+        assert_eq!(
+            serde_json::to_value(Answer::refuse_always(Some("no".to_owned()))).expect("serializes"),
+            json!({"approve": false, "reason": "no", "persistent": true})
         );
         let read: Answer = serde_json::from_value(json!({"approve": true})).expect("parses");
         assert!(

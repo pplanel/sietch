@@ -7,7 +7,7 @@ use sietch_common::SystemClock;
 use sietch_gui::{
     Scheme, ScreenRegistry, Services, Shell,
     client::MockClient,
-    screens::{chat, health},
+    screens::{approvals, chat, health},
     theme,
 };
 
@@ -16,7 +16,7 @@ fn main() {
 
     let mut registry = ScreenRegistry::new();
     // Chat is the app's main screen: first, so it is the one the window opens on.
-    for entry in [chat::entry(), health::entry()] {
+    for entry in [chat::entry(), approvals::entry(), health::entry()] {
         if let Err(error) = registry.register(entry) {
             tracing::error!(%error, "could not register the screens");
             return;
