@@ -1,4 +1,5 @@
 mod demo;
+mod history;
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -13,8 +14,8 @@ use sietch_observability::Cost;
 
 use super::{
     AgentRule, Answer, Answered, Approval, ApprovalId, ApprovalKind, ApprovalStatus, ApprovalView,
-    Client, ClientError, Effect, EndedSession, GuardrailsView, Health, OpenSession, Opener, Rule,
-    ServiceHealth, SessionView, Stage, Status, TurnEvent, TurnStream,
+    Client, ClientError, Effect, EndedSession, GuardrailsView, Health, OpenSession, Opener, Replay,
+    Rule, ServiceHealth, SessionView, Stage, Status, TurnEvent, TurnStream,
 };
 
 /// What a refused approval says when Pedro gave no reason, as the daemon words it.
@@ -62,6 +63,9 @@ pub struct Ask {
     pub refused: Vec<TurnEvent>,
 }
 
+/// The context window the mock's model has, in tokens (`proposed` on the session view).
+pub const CONTEXT_WINDOW: u64 = 1_000_000;
+
 /// The turn a session plays when none was queued for it, given the moment it starts.
 type Script = fn(&SessionView, Timestamp) -> Vec<Step>;
 
@@ -88,6 +92,8 @@ struct State {
     guardrails: GuardrailsView,
     asking: HashMap<ApprovalId, oneshot::Sender<Answer>>,
     running: HashSet<SessionId>,
+    /// What each session already holds, which `replay` serves.
+    histories: HashMap<SessionId, Vec<Replay>>,
     turns: VecDeque<Vec<Step>>,
     fallback: Script,
 }
@@ -128,6 +134,7 @@ impl MockClient {
                 guardrails: GuardrailsView::default(),
                 asking: HashMap::new(),
                 running: HashSet::new(),
+                histories: HashMap::new(),
                 turns: VecDeque::new(),
                 fallback: trivial_turn,
             })),
@@ -151,6 +158,10 @@ impl MockClient {
         for approval in demo::approvals(now) {
             client = client.with_approval(approval);
         }
+        let sessions = lock(&client.state).sessions.clone();
+        for (session, history) in history::demo(&sessions) {
+            client = client.with_history(session, history);
+        }
         lock(&client.state).fallback = demo::turn;
         client
     }
@@ -173,6 +184,13 @@ impl MockClient {
     #[must_use]
     pub fn with_session(self, session: SessionView) -> Self {
         lock(&self.state).sessions.push(session);
+        self
+    }
+
+    /// This daemon with `history` as what `session` already holds, which `replay` serves.
+    #[must_use]
+    pub fn with_history(self, session: SessionId, history: Vec<Replay>) -> Self {
+        lock(&self.state).histories.insert(session, history);
         self
     }
 
@@ -224,6 +242,7 @@ impl MockClient {
             opened_at: self.clock.now(),
             stage: Stage::Working,
             cost: Cost::default().to_string(),
+            context_window: Some(CONTEXT_WINDOW),
         });
         drop(state);
         Ok(id)
@@ -431,6 +450,17 @@ impl Client for MockClient {
         }
     }
 
+    fn replay(&self, session: SessionId) -> BoxFuture<'_, Result<Vec<Replay>, ClientError>> {
+        let state = lock(&self.state);
+        let found = if state.sessions.iter().any(|view| view.id == session) {
+            Ok(state.histories.get(&session).cloned().unwrap_or_default())
+        } else {
+            Err(no_session(session))
+        };
+        drop(state);
+        futures::future::ready(found).boxed()
+    }
+
     fn end_session(&self, session: SessionId) -> BoxFuture<'_, Result<EndedSession, ClientError>> {
         futures::future::ready(self.end(session)).boxed()
     }
@@ -600,7 +630,7 @@ mod tests {
     use sietch_common::FixedClock;
 
     use super::*;
-    use crate::client::ActionKind;
+    use crate::client::{ActionKind, Outcome};
 
     const NOW: u64 = 1_794_000_000_000;
 
@@ -1006,6 +1036,7 @@ mod tests {
                 summary: "done".to_owned(),
             },
             cost: Cost::default().to_string(),
+            context_window: None,
         });
         assert!(matches!(
             block_on(client.end_session(id)),
@@ -1028,6 +1059,7 @@ mod tests {
                 summary: "done".to_owned(),
             },
             cost: Cost::default().to_string(),
+            context_window: None,
         });
 
         assert!(events(&client, id).iter().all(Result::is_ok));
@@ -1145,5 +1177,81 @@ mod tests {
             Err(ClientError::Invalid { .. })
         ));
         assert!(block_on(client.answer(approval_id(7), Answer::approve())).is_ok());
+    }
+
+    #[test]
+    fn a_session_replays_its_history_and_an_unknown_one_is_not_found() {
+        let client = MockClient::demo(clock());
+        let sessions = block_on(client.sessions()).expect("sessions");
+        let iroh = sessions
+            .iter()
+            .find(|s| s.objective == "learn about iroh")
+            .expect("the demo has it");
+
+        let history = block_on(client.replay(iroh.id)).expect("it replays");
+        assert!(matches!(history.first(), Some(Replay::User { .. })));
+        assert!(matches!(
+            history.last(),
+            Some(Replay::Event {
+                event: TurnEvent::Done,
+                ..
+            })
+        ));
+        let started = history
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item,
+                    Replay::Event {
+                        event: TurnEvent::ToolStarted { .. },
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(started, 5);
+        assert!(history.iter().any(|item| matches!(
+            item,
+            Replay::Event {
+                event: TurnEvent::Call(_),
+                ..
+            }
+        )));
+
+        // A session nobody scripted has nothing to replay, and one that does not exist is not
+        // found.
+        let unknown = SessionId::random();
+        let client = MockClient::empty(clock());
+        assert_eq!(
+            block_on(client.replay(unknown)),
+            Err(ClientError::NotFound {
+                what: format!("session {unknown}")
+            })
+        );
+        let opened = open(&client, AgentId::Liet);
+        assert_eq!(block_on(client.replay(opened)), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn the_demo_has_a_history_with_a_failed_and_a_refused_call() {
+        let client = MockClient::demo(clock());
+        let sessions = block_on(client.sessions()).expect("sessions");
+        let duncan = sessions
+            .iter()
+            .find(|s| s.agent == AgentId::Duncan)
+            .expect("Duncan has one");
+        let history = block_on(client.replay(duncan.id)).expect("it replays");
+        let outcomes: Vec<_> = history
+            .iter()
+            .filter_map(|item| match item {
+                Replay::Event {
+                    event: TurnEvent::ToolFinished { outcome, .. },
+                    ..
+                } => Some(*outcome),
+                _ => None,
+            })
+            .collect();
+        assert!(outcomes.contains(&Outcome::Failed));
+        assert!(outcomes.contains(&Outcome::Refused));
     }
 }

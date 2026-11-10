@@ -5,8 +5,10 @@
 
 pub mod activity;
 pub mod tool;
+pub mod totals;
 pub mod transcript;
 
 pub use activity::{Activity, ActivityState, Row, Step, rows};
-pub use tool::{ToolKind, headline};
-pub use transcript::{Entry, ToolEntry, ToolState, Transcript, UnknownCall};
+pub use tool::{ToolKind, headline, input_text};
+pub use totals::{Totals, cost_text};
+pub use transcript::{Entry, Said, ToolEntry, ToolState, Transcript, UnknownCall};

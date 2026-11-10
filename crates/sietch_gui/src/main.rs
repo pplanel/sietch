@@ -22,8 +22,10 @@ fn main() {
             return;
         }
     }
+    let clock = Arc::new(SystemClock);
     let services = Services {
-        client: Arc::new(MockClient::demo(Arc::new(SystemClock))),
+        client: Arc::new(MockClient::demo(clock.clone())),
+        clock,
     };
 
     gpui_kit::application().run(move |cx| {

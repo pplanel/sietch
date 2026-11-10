@@ -7,7 +7,7 @@ use sietch_common::{AgentId, ModelId, QueryId, SessionId, Timestamp, ToolCall, U
 use sietch_guardrails::Action;
 use sietch_observability::CallRecord;
 
-use super::{Ask, DEFAULT_REFUSAL, Step, all_up, approval_id, cost};
+use super::{Ask, CONTEXT_WINDOW, DEFAULT_REFUSAL, Step, all_up, approval_id, cost};
 use crate::client::{
     ActionKind, AgentRule, Approval, ApprovalKind, ApprovalStatus, ApprovalView, Effect,
     GuardrailsView, Health, Opener, Outcome, Rule, SessionView, Stage, Status, TurnEvent,
@@ -92,16 +92,6 @@ pub(super) fn sessions(now: Timestamp) -> Vec<SessionView> {
     vec![
         SessionView {
             id: SessionId::random(),
-            agent: AgentId::Liet,
-            objective: "learn about iroh".to_owned(),
-            project: iroh(),
-            opened_by: Opener::Pedro,
-            opened_at: ago(now, 37),
-            stage: Stage::Working,
-            cost: cost(85_000_000_000).to_string(),
-        },
-        SessionView {
-            id: SessionId::random(),
             agent: AgentId::Duncan,
             objective: "review the failover ticket".to_owned(),
             project: sietch(),
@@ -112,6 +102,7 @@ pub(super) fn sessions(now: Timestamp) -> Vec<SessionView> {
                     .to_owned(),
             },
             cost: cost(412_000_000_000).to_string(),
+            context_window: Some(CONTEXT_WINDOW),
         },
         SessionView {
             id: SessionId::random(),
@@ -119,9 +110,21 @@ pub(super) fn sessions(now: Timestamp) -> Vec<SessionView> {
             objective: "summarize yesterday's history".to_owned(),
             project: sietch(),
             opened_by: Opener::FreeAgent,
-            opened_at: ago(now, 12),
+            opened_at: ago(now, 90),
             stage: Stage::Working,
             cost: cost(9_000_000_000).to_string(),
+            context_window: Some(CONTEXT_WINDOW),
+        },
+        SessionView {
+            id: SessionId::random(),
+            agent: AgentId::Liet,
+            objective: "learn about iroh".to_owned(),
+            project: iroh(),
+            opened_by: Opener::Pedro,
+            opened_at: ago(now, 37),
+            stage: Stage::Working,
+            cost: cost(85_000_000_000).to_string(),
+            context_window: Some(CONTEXT_WINDOW),
         },
     ]
 }

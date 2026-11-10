@@ -28,6 +28,10 @@ pub struct SessionView {
     pub stage: Stage,
     /// What it has cost so far, as text.
     pub cost: String,
+    /// How many tokens the model's context window holds, so the footer can say how full it is
+    /// (`proposed`: the daemon does not send it; the Chat shows no bar without it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
 }
 
 /// What opens a session. `existing` (`POST /sessions`; the daemon refuses unknown fields, and
@@ -65,6 +69,7 @@ mod tests {
             opened_at: Timestamp::from_unix_millis(1_794_000_000_000),
             stage,
             cost: "$0.085000000000".to_owned(),
+            context_window: None,
         }
     }
 

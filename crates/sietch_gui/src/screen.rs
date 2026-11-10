@@ -5,6 +5,7 @@
 use std::{fmt, sync::Arc};
 
 use gpui_kit::{AnyView, App, Window};
+use sietch_common::Clock;
 
 use crate::client::Client;
 
@@ -13,6 +14,8 @@ use crate::client::Client;
 pub struct Services {
     /// The daemon the screen reads from and writes to.
     pub client: Arc<dyn Client>,
+    /// The time the screens stamp what they show with: the system clock, or a fixed one in tests.
+    pub clock: Arc<dyn Clock>,
 }
 
 /// The name a screen is registered and switched to by.

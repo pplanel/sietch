@@ -17,6 +17,7 @@ mod approval;
 mod guardrails;
 mod health;
 mod mock;
+mod replay;
 mod session;
 mod turn;
 
@@ -26,6 +27,7 @@ pub use approval::{
 pub use guardrails::{ActionKind, AgentRule, Effect, GuardrailsView, ProjectRule, Rule};
 pub use health::{Health, ServiceHealth, Status};
 pub use mock::{Ask, MockClient, Step};
+pub use replay::Replay;
 pub use session::{EndedSession, OpenSession, Opener, SessionView, Stage};
 pub use sietch_common::ToolCall;
 pub use turn::{Outcome, TurnEvent};
@@ -62,6 +64,14 @@ pub trait Client: Send + Sync + fmt::Debug {
     /// session, [`ClientError::Conflict`] while another turn of that session runs,
     /// [`ClientError::Invalid`] for blank text.
     fn turn(&self, session: SessionId, text: String) -> TurnStream;
+
+    /// What happened in `session` so far, oldest first: what Pedro said and the events of each
+    /// turn, with their moments (`proposed`: `GET /sessions/{id}/events`).
+    ///
+    /// # Errors
+    /// [`ClientError::NotFound`] for an unknown session; [`ClientError::Unauthenticated`] or
+    /// [`ClientError::Unavailable`].
+    fn replay(&self, session: SessionId) -> BoxFuture<'_, Result<Vec<Replay>, ClientError>>;
 
     /// Close `session`, whose end the agent proposed.
     ///

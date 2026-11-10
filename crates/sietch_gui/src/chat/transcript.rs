@@ -1,8 +1,9 @@
 //! The transcript of a session: what Pedro said, and what the agent said and did, in order.
 
-use sietch_common::ToolCall;
+use sietch_common::{Timestamp, ToolCall};
 
-use crate::client::{ApprovalId, Outcome, TurnEvent};
+use super::Totals;
+use crate::client::{ApprovalId, Outcome, Replay, TurnEvent};
 
 /// Where a tool call is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,17 +40,36 @@ pub enum ToolState {
 pub struct ToolEntry {
     /// The call the model made.
     pub call: ToolCall,
+    /// When the call started, when the screen stamped it.
+    pub at: Option<Timestamp>,
     /// Where it is.
     pub state: ToolState,
+}
+
+/// A message of the conversation, and when it was said, when the screen stamped it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Said {
+    /// What was said.
+    pub text: String,
+    /// When it was first said (an answer's first fragment).
+    pub at: Option<Timestamp>,
+}
+
+impl Said {
+    /// A message with no time.
+    #[must_use]
+    pub const fn new(text: String) -> Self {
+        Self { text, at: None }
+    }
 }
 
 /// One thing in the transcript.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
     /// What Pedro said.
-    User(String),
+    User(Said),
     /// The agent's answer, its fragments joined.
-    Answer(String),
+    Answer(Said),
     /// The agent's summarized reasoning, its fragments joined.
     Reasoning(String),
     /// A tool call.
@@ -68,21 +88,28 @@ pub struct UnknownCall(pub String);
 pub struct Transcript {
     entries: Vec<Entry>,
     turn_open: bool,
+    totals: Totals,
 }
 
 impl Transcript {
     /// A transcript with nothing in it.
     #[must_use]
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             entries: Vec::new(),
             turn_open: false,
+            totals: Totals::new(),
         }
     }
 
     /// Pedro says `text`: a turn begins, and lasts until the stream says `done` or `error`.
     pub fn say(&mut self, text: String) {
-        self.entries.push(Entry::User(text));
+        self.say_at(text, None);
+    }
+
+    /// [`Self::say`], stamped with the moment Pedro said it.
+    pub fn say_at(&mut self, text: String, at: Option<Timestamp>) {
+        self.entries.push(Entry::User(Said { text, at }));
         self.turn_open = true;
     }
 
@@ -92,10 +119,18 @@ impl Transcript {
     /// [`UnknownCall`] when a result or an approval names a call that never started; the
     /// transcript is left as it was.
     pub fn apply(&mut self, event: TurnEvent) -> Result<(), UnknownCall> {
+        self.apply_at(event, None)
+    }
+
+    /// [`Self::apply`], stamping what the event starts (an answer, a tool call) with `at`.
+    ///
+    /// # Errors
+    /// [`UnknownCall`], as [`Self::apply`].
+    pub fn apply_at(&mut self, event: TurnEvent, at: Option<Timestamp>) -> Result<(), UnknownCall> {
         match event {
             TurnEvent::Text { text } => match self.entries.last_mut() {
-                Some(Entry::Answer(answer)) => answer.push_str(&text),
-                _ => self.entries.push(Entry::Answer(text)),
+                Some(Entry::Answer(answer)) => answer.text.push_str(&text),
+                _ => self.entries.push(Entry::Answer(Said { text, at })),
             },
             TurnEvent::Reasoning { text } => match self.entries.last_mut() {
                 Some(Entry::Reasoning(thought)) => thought.push_str(&text),
@@ -103,6 +138,7 @@ impl Transcript {
             },
             TurnEvent::ToolStarted { call } => self.entries.push(Entry::Tool(ToolEntry {
                 call,
+                at,
                 state: ToolState::Running,
             })),
             TurnEvent::ToolFinished {
@@ -128,8 +164,7 @@ impl Transcript {
             TurnEvent::ApprovalRequested { approval, call } => {
                 self.tool(&call)?.state = ToolState::Waiting(approval);
             }
-            // The ledger's record of a model call: the footer reads it, the transcript does not.
-            TurnEvent::Call(_) => {}
+            TurnEvent::Call(call) => self.totals.record(&call),
             TurnEvent::Done => self.turn_open = false,
             TurnEvent::Error { error } => {
                 self.entries.push(Entry::Failure(error));
@@ -139,10 +174,30 @@ impl Transcript {
         Ok(())
     }
 
+    /// Take one item of a session's replayed history in, keeping its moment.
+    ///
+    /// # Errors
+    /// [`UnknownCall`], as [`Self::apply`].
+    pub fn replay(&mut self, item: Replay) -> Result<(), UnknownCall> {
+        match item {
+            Replay::User { text, at } => {
+                self.say_at(text, Some(at));
+                Ok(())
+            }
+            Replay::Event { event, at } => self.apply_at(event, Some(at)),
+        }
+    }
+
     /// The entries, in order.
     #[must_use]
     pub fn entries(&self) -> &[Entry] {
         &self.entries
+    }
+
+    /// What the model calls of this session have used so far.
+    #[must_use]
+    pub const fn totals(&self) -> &Totals {
+        &self.totals
     }
 
     /// Whether a turn is still going: Pedro has spoken and the stream has not ended.
@@ -213,9 +268,9 @@ mod tests {
         assert_eq!(
             transcript.entries(),
             [
-                Entry::User("hi".to_owned()),
+                Entry::User(Said::new("hi".to_owned())),
                 Entry::Reasoning("look at the manifest".to_owned()),
-                Entry::Answer("The answer.".to_owned()),
+                Entry::Answer(Said::new("The answer.".to_owned())),
             ]
         );
     }
@@ -298,7 +353,10 @@ mod tests {
             transcript.apply(finished("ghost", Outcome::Ran)),
             Err(UnknownCall("ghost".to_owned()))
         );
-        assert_eq!(transcript.entries(), [Entry::User("hi".to_owned())]);
+        assert_eq!(
+            transcript.entries(),
+            [Entry::User(Said::new("hi".to_owned()))]
+        );
     }
 
     #[test]
@@ -322,5 +380,114 @@ mod tests {
             transcript.entries().last(),
             Some(&Entry::Failure("boom".to_owned()))
         );
+    }
+
+    #[test]
+    fn what_starts_in_a_stamped_turn_keeps_its_moment() {
+        let at = |millis| Some(Timestamp::from_unix_millis(millis));
+        let mut transcript = Transcript::new();
+        transcript.say_at("hi".to_owned(), at(1));
+        transcript
+            .apply_at(started("c1", "shell"), at(2))
+            .expect("applies");
+        transcript.apply_at(text("The "), at(3)).expect("applies");
+        transcript
+            .apply_at(text("answer."), at(4))
+            .expect("applies");
+
+        let [Entry::User(said), Entry::Tool(tool), Entry::Answer(answer)] = transcript.entries()
+        else {
+            unreachable!("a message, a call and an answer");
+        };
+        assert_eq!(said.at, at(1));
+        assert_eq!(tool.at, at(2));
+        // The answer is stamped when it began, not when its last fragment came.
+        assert_eq!((answer.text.as_str(), answer.at), ("The answer.", at(3)));
+    }
+
+    #[test]
+    fn model_calls_feed_the_totals_and_not_the_entries() {
+        use sietch_common::{AgentId, ModelId, QueryId, Usage};
+        use sietch_observability::CallRecord;
+
+        let mut transcript = Transcript::new();
+        transcript
+            .apply(TurnEvent::Call(CallRecord {
+                query: QueryId::random(),
+                agent: AgentId::Liet,
+                session: None,
+                at: Timestamp::from_unix_millis(0),
+                model: ModelId::parse("m").expect("a model id"),
+                usage: Usage {
+                    input_tokens: 10,
+                    output_tokens: 5,
+                    cache_read_tokens: 30,
+                    cache_write_tokens: 0,
+                },
+                cost: serde_json::from_str("15000000000").expect("a cost"),
+                reasoning: String::new(),
+            }))
+            .expect("applies");
+
+        assert_eq!(transcript.entries(), []);
+        assert_eq!(transcript.totals().calls(), 1);
+        assert_eq!(transcript.totals().cache_hit_percent(), Some(75));
+    }
+
+    #[test]
+    fn a_replayed_history_builds_the_transcript_with_its_moments() {
+        let at = |millis| Timestamp::from_unix_millis(millis);
+        let mut transcript = Transcript::new();
+        for item in [
+            Replay::User {
+                text: "hi".to_owned(),
+                at: at(1),
+            },
+            Replay::Event {
+                event: started("c1", "shell"),
+                at: at(2),
+            },
+            Replay::Event {
+                event: finished("c1", Outcome::Ran),
+                at: at(3),
+            },
+            Replay::Event {
+                event: text("done"),
+                at: at(4),
+            },
+            Replay::Event {
+                event: TurnEvent::Done,
+                at: at(5),
+            },
+        ] {
+            transcript.replay(item).expect("replays");
+        }
+
+        assert!(!transcript.turn_open());
+        let [Entry::User(said), Entry::Tool(tool), Entry::Answer(answer)] = transcript.entries()
+        else {
+            unreachable!("a message, a call and an answer");
+        };
+        assert_eq!(
+            (said.at, tool.at, answer.at),
+            (Some(at(1)), Some(at(2)), Some(at(4)))
+        );
+        assert!(matches!(
+            tool.state,
+            ToolState::Ran {
+                duration_ms: 12,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_replayed_result_for_an_unknown_call_is_an_error() {
+        let mut transcript = Transcript::new();
+        let result = transcript.replay(Replay::Event {
+            event: finished("ghost", Outcome::Ran),
+            at: Timestamp::from_unix_millis(1),
+        });
+        assert_eq!(result, Err(UnknownCall("ghost".to_owned())));
     }
 }

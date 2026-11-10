@@ -17,3 +17,5 @@
 - [x] Tests of the pure part without a window: which session an agent talks in, what counts as a message, the wording of durations and refused answers, the cut of a long output.
 - [ ] One headless render and interaction test: skipped, it needs `gpui-kit`'s `test-support` feature as a dev-dependency (a Cargo and hakari change that needs Pedro's word).
 - [ ] The painted result and the interactions are not seen by eye (the binary stayed up for 8 s with no error logged): Pedro to click through sending a message, expanding an activity row, and approving the `cargo test`.
+
+Note: ticket 27 replaced the expanding activity row and its tool cards with a single row and a side panel; the criteria above describe what 26 delivered.

@@ -67,6 +67,19 @@ pub fn headline(call: &ToolCall) -> String {
     said.unwrap_or_else(|| call.name.clone())
 }
 
+/// What was given to `call`, as a person reads it: `$ command` for a shell call, the path (or the
+/// pattern and where) for the file tools, and the input as the model wrote it for any other tool.
+#[must_use]
+pub fn input_text(call: &ToolCall) -> String {
+    let said = headline(call);
+    match ToolKind::of(&call.name) {
+        ToolKind::Shell if said != call.name => format!("$ {said}"),
+        ToolKind::Other => call.input.clone(),
+        _ if said == call.name => call.input.clone(),
+        _ => said,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,5 +119,22 @@ mod tests {
     fn a_call_that_cannot_be_read_is_named_by_its_tool() {
         assert_eq!(headline(&call("shell", "not json")), "shell");
         assert_eq!(headline(&call("diary", r#"{"note":"x"}"#)), "diary");
+    }
+
+    #[test]
+    fn an_input_reads_as_a_command_a_path_or_what_the_model_wrote() {
+        assert_eq!(
+            input_text(&call("shell", r#"{"command":"ls -la"}"#)),
+            "$ ls -la"
+        );
+        assert_eq!(
+            input_text(&call("read", r#"{"path":"/work/Cargo.toml"}"#)),
+            "/work/Cargo.toml"
+        );
+        assert_eq!(
+            input_text(&call("diary", r#"{"note":"x"}"#)),
+            r#"{"note":"x"}"#
+        );
+        assert_eq!(input_text(&call("shell", "not json")), "not json");
     }
 }

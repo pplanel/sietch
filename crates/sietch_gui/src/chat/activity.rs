@@ -5,16 +5,16 @@ use std::collections::BTreeMap;
 
 use super::{
     tool::ToolKind,
-    transcript::{Entry, ToolEntry, ToolState},
+    transcript::{Entry, Said, ToolEntry, ToolState},
 };
 
 /// One row of the Chat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Row<'a> {
     /// What Pedro said.
-    User(&'a str),
+    User(&'a Said),
     /// The agent's answer.
-    Answer(&'a str),
+    Answer(&'a Said),
     /// The turn broke.
     Failure(&'a str),
     /// A run of thoughts and tool calls.
@@ -171,8 +171,8 @@ pub fn rows(entries: &[Entry]) -> Vec<Row<'_>> {
     let mut rows = Vec::new();
     for entry in entries {
         match entry {
-            Entry::User(text) => rows.push(Row::User(text)),
-            Entry::Answer(text) => rows.push(Row::Answer(text)),
+            Entry::User(said) => rows.push(Row::User(said)),
+            Entry::Answer(said) => rows.push(Row::Answer(said)),
             Entry::Failure(text) => rows.push(Row::Failure(text)),
             Entry::Reasoning(text) => push_step(&mut rows, Step::Thought(text)),
             Entry::Tool(tool) => push_step(&mut rows, Step::Tool(tool)),
@@ -254,7 +254,7 @@ mod tests {
                 refused: 0
             }
         );
-        assert_eq!(rows[1], Row::Answer("Done."));
+        assert_eq!(rows[1], Row::Answer(&Said::new("Done.".to_owned())));
     }
 
     #[test]
