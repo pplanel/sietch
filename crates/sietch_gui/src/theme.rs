@@ -6,7 +6,7 @@
 use gpui_kit::{
     App, FontWeight, Hsla, Rgba,
     base::{SemanticThemeTokens, TextStyleToken},
-    component::{ActiveTheme as _, Theme, ThemeMode},
+    component::{ActiveTheme as _, Theme, ThemeColor, ThemeMode},
     px,
 };
 
@@ -65,6 +65,7 @@ pub fn apply(scheme: Scheme, cx: &mut App) {
     Theme::update(cx, |theme| {
         let tokens = bridge(theme.semantic_tokens(), &palette);
         theme.apply_semantic_tokens(&tokens);
+        components(&mut theme.colors, &palette);
     });
 }
 
@@ -126,6 +127,151 @@ fn bridge(mut tokens: SemanticThemeTokens, palette: &Palette) -> SemanticThemeTo
     tokens.shadow.sm.clear();
     tokens.shadow.md.clear();
     tokens
+}
+
+/// The colours the kit keeps per component, which the semantic roles do not reach: a primary
+/// button, the sidebar, tables, tabs, lists and the rest. Each takes the role it plays in the
+/// design system. `success`, `warning` and `info` are not green, amber and blue here: the system
+/// has no green, a pass is `ink`, warm is the one accent and cold its opposite.
+fn components(colors: &mut ThemeColor, palette: &Palette) {
+    buttons(colors, palette);
+    chrome(colors, palette);
+    lists(colors, palette);
+    controls(colors, palette);
+}
+
+/// Buttons: primary is the warm fill and moves to `warm-text`; the others are quiet surfaces.
+fn buttons(colors: &mut ThemeColor, palette: &Palette) {
+    let ink = palette.ink.hsla();
+    let ground = palette.ground.hsla();
+    let raised = palette.surface_raised.hsla();
+    let warm = palette.warm.hsla();
+    let on_warm = palette.on_warm.hsla();
+    let warm_text = palette.warm_text.hsla();
+    let cold = palette.cold.hsla();
+    let on_cold = palette.on_cold.hsla();
+    let danger = palette.danger_text.hsla();
+    colors.primary_hover = warm_text;
+    colors.primary_active = warm_text;
+    colors.button_primary = warm;
+    colors.button_primary_hover = warm_text;
+    colors.button_primary_active = warm_text;
+    colors.button_primary_foreground = on_warm;
+    colors.button = raised;
+    colors.button_hover = raised;
+    colors.button_active = raised;
+    colors.button_foreground = ink;
+    colors.button_secondary = raised;
+    colors.button_secondary_hover = raised;
+    colors.button_secondary_active = raised;
+    colors.button_secondary_foreground = ink;
+    colors.button_danger = danger;
+    colors.button_danger_hover = danger;
+    colors.button_danger_active = danger;
+    colors.button_danger_foreground = ground;
+    colors.danger_hover = danger;
+    colors.danger_active = danger;
+    colors.button_success = ink;
+    colors.button_success_hover = ink;
+    colors.button_success_active = ink;
+    colors.button_success_foreground = ground;
+    colors.button_warning = warm;
+    colors.button_warning_hover = warm_text;
+    colors.button_warning_active = warm_text;
+    colors.button_warning_foreground = on_warm;
+    colors.button_info = cold;
+    colors.button_info_hover = cold;
+    colors.button_info_active = cold;
+    colors.button_info_foreground = on_cold;
+    colors.success = ink;
+    colors.success_hover = ink;
+    colors.success_active = ink;
+    colors.success_foreground = ground;
+    colors.warning = warm;
+    colors.warning_hover = warm_text;
+    colors.warning_active = warm_text;
+    colors.warning_foreground = on_warm;
+    colors.info = cold;
+    colors.info_hover = cold;
+    colors.info_active = cold;
+    colors.info_foreground = on_cold;
+}
+
+/// Navigation and surfaces.
+fn chrome(colors: &mut ThemeColor, palette: &Palette) {
+    let ink = palette.ink.hsla();
+    let ink_muted = palette.ink_muted.hsla();
+    let ground = palette.ground.hsla();
+    let surface = palette.surface.hsla();
+    let raised = palette.surface_raised.hsla();
+    let line = palette.line.hsla();
+    let warm = palette.warm.hsla();
+    let on_warm = palette.on_warm.hsla();
+    colors.sidebar = surface;
+    colors.sidebar_foreground = ink;
+    colors.sidebar_border = line;
+    colors.sidebar_accent = raised;
+    colors.sidebar_accent_foreground = ink;
+    colors.sidebar_primary = warm;
+    colors.sidebar_primary_foreground = on_warm;
+    colors.title_bar = ground;
+    colors.title_bar_border = line;
+    colors.status_bar = surface;
+    colors.status_bar_border = line;
+    colors.window_border = line;
+    colors.tab_bar = surface;
+    colors.tab_bar_segmented = surface;
+    colors.tab_active = raised;
+    colors.tab_active_foreground = ink;
+    colors.tab_foreground = ink_muted;
+    colors.group_box = surface;
+    colors.group_box_foreground = ink;
+    colors.accordion = ground;
+    colors.skeleton = raised;
+    colors.description_list_label = surface;
+    colors.description_list_label_foreground = ink_muted;
+}
+
+/// Lists and tables.
+fn lists(colors: &mut ThemeColor, palette: &Palette) {
+    let ink_muted = palette.ink_muted.hsla();
+    let ground = palette.ground.hsla();
+    let surface = palette.surface.hsla();
+    let raised = palette.surface_raised.hsla();
+    let line = palette.line.hsla();
+    let strong = palette.line_strong.hsla();
+    colors.list = ground;
+    colors.list_even = ground;
+    colors.list_head = surface;
+    colors.list_hover = raised;
+    colors.list_active = raised;
+    colors.list_active_border = strong;
+    colors.table = ground;
+    colors.table_even = ground;
+    colors.table_head = surface;
+    colors.table_head_foreground = ink_muted;
+    colors.table_foot = surface;
+    colors.table_foot_foreground = ink_muted;
+    colors.table_hover = raised;
+    colors.table_active = raised;
+    colors.table_active_border = strong;
+    colors.table_row_border = line;
+}
+
+/// Controls and marks.
+fn controls(colors: &mut ThemeColor, palette: &Palette) {
+    let ink = palette.ink.hsla();
+    let strong = palette.line_strong.hsla();
+    colors.link = palette.warm_text.hsla();
+    colors.link_hover = ink;
+    colors.link_active = ink;
+    colors.caret = ink;
+    colors.progress_bar = ink;
+    colors.slider_bar = ink;
+    colors.slider_thumb = ink;
+    colors.switch = strong;
+    colors.switch_thumb = ink;
+    colors.drag_border = ink;
 }
 
 fn text(size: f32, line_height: f32, weight: FontWeight) -> TextStyleToken {
@@ -348,6 +494,20 @@ mod tests {
             assert_eq!(tokens.colors.border, palette.line.hsla());
             assert_eq!(tokens.colors.ring, palette.focus.hsla());
             assert_eq!(tokens.colors.destructive, palette.danger_text.hsla());
+        }
+    }
+
+    #[test]
+    fn the_primary_button_is_the_warm_fill_and_nothing_is_green() {
+        for scheme in [Scheme::Dark, Scheme::Light] {
+            let palette = Palette::of(scheme);
+            let mut colors = ThemeColor::default();
+            components(&mut colors, &palette);
+
+            assert_eq!(colors.button_primary, palette.warm.hsla());
+            assert_eq!(colors.button_primary_foreground, palette.on_warm.hsla());
+            assert_eq!(colors.success, palette.ink.hsla());
+            assert_ne!(colors.success, ThemeColor::default().success);
         }
     }
 
