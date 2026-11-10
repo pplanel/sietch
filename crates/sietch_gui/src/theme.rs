@@ -3,9 +3,14 @@
 //! `theme/tokens.json` is the design system's own file, copied as it is; the palettes below are
 //! its colours in Rust, and a test fails if the two drift apart.
 
-use gpui_kit::{App, Global, Rgba};
+use gpui_kit::{
+    App, FontWeight, Hsla, Rgba,
+    base::{SemanticThemeTokens, TextStyleToken},
+    component::{ActiveTheme as _, Theme, ThemeMode},
+    px,
+};
 
-pub mod scale;
+pub mod fonts;
 
 /// Which of the two themes is painted. Dark is the brand's default; light is a full theme, not an
 /// inversion.
@@ -39,47 +44,97 @@ impl Hex {
     pub fn rgba(self) -> Rgba {
         gpui_kit::rgb(self.0)
     }
-}
 
-/// The palette in force, kept as a GPUI global so a screen reads it without it being passed down.
-#[derive(Debug, Clone, Copy)]
-pub struct Theme {
-    /// Which theme it is.
-    pub scheme: Scheme,
-    /// Its colours.
-    pub palette: Palette,
-}
-
-impl Theme {
-    /// The theme of `scheme`.
+    /// The colour the kit's theme holds.
     #[must_use]
-    pub const fn of(scheme: Scheme) -> Self {
-        Self {
-            scheme,
-            palette: Palette::of(scheme),
-        }
-    }
-
-    /// The palette in force.
-    #[must_use]
-    pub fn palette(cx: &App) -> Palette {
-        cx.global::<Self>().palette
-    }
-
-    /// The theme in force.
-    #[must_use]
-    pub fn scheme(cx: &App) -> Scheme {
-        cx.global::<Self>().scheme
-    }
-
-    /// Paints every window in `scheme`.
-    pub fn set(scheme: Scheme, cx: &mut App) {
-        cx.set_global(Self::of(scheme));
-        cx.refresh_windows();
+    pub fn hsla(self) -> Hsla {
+        self.rgba().into()
     }
 }
 
-impl Global for Theme {}
+/// Paints every window in `scheme`: the design system's colours, radii and type, set once on the
+/// kit's own theme, so every kit component takes them without a line of styling.
+pub fn apply(scheme: Scheme, cx: &mut App) {
+    let mode = match scheme {
+        Scheme::Dark => ThemeMode::Dark,
+        Scheme::Light => ThemeMode::Light,
+    };
+    // Changing the mode loads the kit's stock colours, so ours go on in a second edit.
+    Theme::change(mode, None, cx);
+    let palette = Palette::of(scheme);
+    Theme::update(cx, |theme| {
+        let tokens = bridge(theme.semantic_tokens(), &palette);
+        theme.apply_semantic_tokens(&tokens);
+    });
+}
+
+/// The palette in force, read from the kit's theme: the `terminal-*` colours of a code block are
+/// the one thing the kit's roles do not name.
+#[must_use]
+pub fn palette(cx: &App) -> Palette {
+    Palette::of(if cx.theme().mode.is_dark() {
+        Scheme::Dark
+    } else {
+        Scheme::Light
+    })
+}
+
+/// `tokens` with the design system's colours, radii and type over the kit's own.
+///
+/// The roles line up as: `ground` is the background, `warm` is `primary` (the primary button and
+/// the mark), `surface-raised` is what hover and selection fill, `line` is the border and
+/// `line-strong` the input's, `focus` is the ring. The base size is `body-sm`: this is an app,
+/// not a page. Controls take `radius-sm`; everything else is square.
+fn bridge(mut tokens: SemanticThemeTokens, palette: &Palette) -> SemanticThemeTokens {
+    let colors = &mut tokens.colors;
+    colors.background = palette.ground.hsla();
+    colors.foreground = palette.ink.hsla();
+    colors.surface = palette.surface.hsla();
+    colors.surface_foreground = palette.ink.hsla();
+    colors.primary = palette.warm.hsla();
+    colors.primary_foreground = palette.on_warm.hsla();
+    colors.secondary = palette.surface_raised.hsla();
+    colors.secondary_foreground = palette.ink.hsla();
+    colors.muted = palette.surface.hsla();
+    colors.muted_foreground = palette.ink_muted.hsla();
+    colors.accent = palette.surface_raised.hsla();
+    colors.accent_foreground = palette.ink.hsla();
+    colors.destructive = palette.danger_text.hsla();
+    colors.destructive_foreground = palette.ground.hsla();
+    colors.border = palette.line.hsla();
+    colors.input = palette.line_strong.hsla();
+    colors.ring = palette.focus.hsla();
+    colors.selection = palette.cold.hsla().alpha(0.3);
+
+    tokens.radius.none = px(0.0);
+    tokens.radius.sm = px(2.0);
+    tokens.radius.md = px(2.0);
+    tokens.radius.lg = px(0.0);
+    tokens.radius.xl = px(0.0);
+
+    let typography = &mut tokens.typography;
+    typography.sans = fonts::SANS.into();
+    typography.mono = fonts::MONO.into();
+    typography.xs = text(11.0, 16.0, FontWeight::MEDIUM);
+    typography.sm = text(12.0, 18.0, FontWeight::NORMAL);
+    typography.md = text(14.0, 21.0, FontWeight::NORMAL);
+    typography.lg = text(16.0, 25.0, FontWeight::NORMAL);
+    typography.xl = text(18.0, 24.0, FontWeight::SEMIBOLD);
+    typography.mono_md = text(13.0, 21.0, FontWeight::NORMAL);
+
+    // Depth comes from borders; only what floats casts a shadow.
+    tokens.shadow.sm.clear();
+    tokens.shadow.md.clear();
+    tokens
+}
+
+fn text(size: f32, line_height: f32, weight: FontWeight) -> TextStyleToken {
+    let mut style = TextStyleToken::default();
+    style.size = px(size);
+    style.line_height = px(line_height);
+    style.weight = weight;
+    style
+}
 
 /// Every colour token of one theme, named as in `tokens.json` (`-` is `_`).
 #[derive(Debug, Clone, Copy)]
@@ -283,10 +338,35 @@ mod tests {
     }
 
     #[test]
-    fn a_theme_carries_the_palette_of_its_scheme() {
-        let light = Theme::of(Scheme::Light);
-        assert_eq!(light.scheme, Scheme::Light);
-        assert_eq!(light.palette.ground, Palette::of(Scheme::Light).ground);
-        assert_ne!(light.palette.ground, Palette::of(Scheme::Dark).ground);
+    fn the_kits_roles_take_the_design_systems_colours() {
+        for scheme in [Scheme::Dark, Scheme::Light] {
+            let palette = Palette::of(scheme);
+            let tokens = bridge(SemanticThemeTokens::default(), &palette);
+
+            assert_eq!(tokens.colors.background, palette.ground.hsla());
+            assert_eq!(tokens.colors.primary, palette.warm.hsla());
+            assert_eq!(tokens.colors.border, palette.line.hsla());
+            assert_eq!(tokens.colors.ring, palette.focus.hsla());
+            assert_eq!(tokens.colors.destructive, palette.danger_text.hsla());
+        }
+    }
+
+    #[test]
+    fn controls_are_two_pixels_round_and_everything_else_is_square() {
+        let tokens = bridge(SemanticThemeTokens::default(), &Palette::of(Scheme::Dark));
+
+        assert_eq!(tokens.radius.md, px(2.0));
+        assert_eq!(tokens.radius.lg, px(0.0));
+        assert_eq!(tokens.radius.xl, px(0.0));
+    }
+
+    #[test]
+    fn the_app_is_set_in_the_design_systems_fonts_at_body_sm() {
+        let tokens = bridge(SemanticThemeTokens::default(), &Palette::of(Scheme::Dark));
+
+        assert_eq!(tokens.typography.sans.as_ref(), fonts::SANS);
+        assert_eq!(tokens.typography.mono.as_ref(), fonts::MONO);
+        assert_eq!(tokens.typography.md.size, px(14.0));
+        assert_eq!(tokens.typography.md.line_height, px(21.0));
     }
 }

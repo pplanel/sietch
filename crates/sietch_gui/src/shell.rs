@@ -3,42 +3,43 @@
 use std::collections::HashMap;
 
 use gpui_kit::{
-    AnyView, ClickEvent, Context, FontWeight, IntoElement, ParentElement, Render, Styled, Window,
-    div, px,
+    AnyView, ClickEvent, Context, IntoElement, ParentElement, Render, Styled, Window,
+    component::{
+        ActiveTheme as _, Side,
+        button::{Button, ButtonVariants as _},
+        h_flex,
+        sidebar::{
+            Sidebar, SidebarFooter, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuItem,
+        },
+    },
+    div,
 };
 
 use crate::{
     screen::{ScreenId, ScreenRegistry, Services},
-    theme::{
-        Scheme, Theme,
-        scale::{Type, Typeset, space},
-    },
-    ui::{BAR_HEIGHT, Button, MarkShape, SidebarItem, hairline, mark, section_header},
+    theme::{self, Scheme},
 };
-
-/// Below this window width the sidebar narrows, to leave the screen its room.
-const COMPACT_BELOW: f32 = 760.0;
-const SIDEBAR_WIDTH: f32 = 224.0;
-const SIDEBAR_WIDTH_COMPACT: f32 = 176.0;
 
 /// The root view of the harness.
 #[derive(Debug)]
 pub struct Shell {
     registry: ScreenRegistry,
     services: Services,
+    scheme: Scheme,
     active: Option<ScreenId>,
     /// The views already built: a screen is built the first time it is shown, then kept.
     views: HashMap<ScreenId, AnyView>,
 }
 
 impl Shell {
-    /// A shell over `registry`, opening on its first screen.
+    /// A shell over `registry`, in `scheme`, opening on the registry's first screen.
     #[must_use]
-    pub fn new(registry: ScreenRegistry, services: Services) -> Self {
+    pub fn new(registry: ScreenRegistry, services: Services, scheme: Scheme) -> Self {
         let active = registry.first().map(|entry| entry.id);
         Self {
             registry,
             services,
+            scheme,
             active,
             views: HashMap::new(),
         }
@@ -49,6 +50,11 @@ impl Shell {
             self.active = Some(id);
             cx.notify();
         }
+    }
+
+    fn toggle_scheme(&mut self, cx: &mut Context<'_, Self>) {
+        self.scheme = self.scheme.toggled();
+        theme::apply(self.scheme, cx);
     }
 
     /// The view of the active screen, built if it is the first time it is shown.
@@ -66,97 +72,39 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
-        let palette = Theme::palette(cx);
-        let scheme = Theme::scheme(cx);
-        let width = if window.viewport_size().width < px(COMPACT_BELOW) {
-            SIDEBAR_WIDTH_COMPACT
-        } else {
-            SIDEBAR_WIDTH
-        };
-
-        let brand = div()
-            .h(px(BAR_HEIGHT))
-            .flex_none()
-            .px(space::S4)
-            .flex()
-            .items_center()
-            .gap(space::S3)
-            .child(mark(MarkShape::Solid, 12.0, palette.warm.rgba()))
-            .child(
-                div()
-                    .typed(Type::HeadingSm)
-                    .font_weight(FontWeight::BOLD)
-                    .child("sietch"),
-            );
-
         let items = self.registry.entries().iter().map(|entry| {
             let id = entry.id;
-            SidebarItem::new(id.0, entry.title)
+            SidebarMenuItem::new(entry.title)
                 .active(self.active == Some(id))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.select(id, cx)))
         });
-        let screens = div()
-            .flex_1()
-            .min_h_0()
-            .p(space::S2)
-            .flex()
-            .flex_col()
-            .gap(space::S1)
-            .child(
-                div()
-                    .px(space::S3)
-                    .py(space::S2)
-                    .child(section_header(&palette, "screens")),
-            )
-            .children(items);
 
-        let themes = [(Scheme::Dark, "dark"), (Scheme::Light, "light")].map(|(option, name)| {
-            div().flex_1().child(
-                Button::new(name, name)
-                    .selected(scheme == option)
-                    .on_click(move |_, _, cx| Theme::set(option, cx)),
-            )
-        });
-        let footer = div()
-            .flex_none()
-            .p(space::S2)
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .px(space::S3)
-                    .py(space::S2)
-                    .child(section_header(&palette, "theme")),
-            )
-            .child(div().flex().children(themes));
+        let other = match self.scheme.toggled() {
+            Scheme::Dark => "dark theme",
+            Scheme::Light => "light theme",
+        };
+        let sidebar =
+            Sidebar::new("sidebar")
+                .side(Side::Left)
+                .collapsible(false)
+                .header(SidebarHeader::new().child("sietch"))
+                .child(SidebarGroup::new("screens").child(SidebarMenu::new().children(items)))
+                .footer(SidebarFooter::new().child(
+                    Button::new("theme").ghost().label(other).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_scheme(cx)),
+                    ),
+                ));
 
-        let sidebar = div()
-            .w(px(width))
-            .h_full()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .bg(palette.surface.rgba())
-            .border_r_1()
-            .border_color(palette.line.rgba())
-            .child(brand)
-            .child(hairline(&palette))
-            .child(screens)
-            .child(hairline(&palette))
-            .child(footer);
-
-        div()
+        let theme = cx.theme();
+        h_flex()
             .size_full()
-            .flex()
-            .bg(palette.ground.rgba())
-            .text_color(palette.ink.rgba())
-            .typed(Type::BodySm)
+            .bg(theme.background)
+            .text_color(theme.foreground)
             .child(sidebar)
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .h_full()
                     .children(self.active_view(window, cx)),
             )
     }

@@ -8,8 +8,7 @@ pub mod screen;
 pub mod screens;
 pub mod shell;
 pub mod theme;
-pub mod ui;
 
 pub use screen::{ScreenEntry, ScreenId, ScreenRegistry, Services};
 pub use shell::Shell;
-pub use theme::{Hex, Palette, Scheme, Theme};
+pub use theme::{Hex, Palette, Scheme};

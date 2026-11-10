@@ -16,3 +16,4 @@
 - [x] Tests: the registry (order, duplicate, lookup) and the health view model (rows, worst-first summary, failure text), without a window.
 - [x] Visuals redesigned on the design system (type scale, spacing and focus helpers in `theme::scale` and `ui`, the embedded fonts, a working dark/light toggle); checked by compiling, unit tests on the scales and a 8 s run with no error logged, not by screenshot (screen capture was blocked).
 - [ ] The painted result is not yet seen by eye (the binary stayed up for 6 s with no error logged): Pedro to confirm.
+- [x] Rebuilt on the kit: one bridge sets the design system's colours, radii and type on the kit's own theme (`theme::apply`), the shell uses `Sidebar` and `Button`, Health uses `DataTable`; the hand-made `ui` and scale modules are gone. The painted result is still not seen by eye.

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use gpui_kit::{AppContext, WindowOptions};
 use sietch_common::SystemClock;
 use sietch_gui::{
-    Scheme, ScreenRegistry, Services, Shell, Theme, client::MockClient, screens::health,
+    Scheme, ScreenRegistry, Services, Shell, client::MockClient, screens::health, theme,
 };
 
 fn main() {
@@ -22,10 +22,10 @@ fn main() {
 
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
-        sietch_gui::theme::scale::install_fonts(cx);
-        cx.set_global(Theme::of(Scheme::default()));
+        theme::fonts::install(cx);
+        theme::apply(Scheme::default(), cx);
         let opened = gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
-            cx.new(|_| Shell::new(registry, services))
+            cx.new(|_| Shell::new(registry, services, Scheme::default()))
         });
         if let Err(error) = opened {
             tracing::error!(%error, "could not open the window");
