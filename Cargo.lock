@@ -2325,6 +2325,7 @@ dependencies = [
  "once_cell",
  "percent-encoding",
  "rand_core 0.6.4",
+ "regex",
  "regex-automata",
  "regex-syntax",
  "rustix",

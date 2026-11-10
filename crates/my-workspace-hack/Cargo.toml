@@ -39,6 +39,7 @@ num-traits = { version = "0.2", default-features = false, features = ["i128", "l
 once_cell = { version = "1" }
 percent-encoding = { version = "2" }
 rand_core = { version = "0.6", default-features = false, features = ["std"] }
+regex = { version = "1" }
 regex-automata = { version = "0.4", default-features = false, features = ["dfa-build", "dfa-onepass", "hybrid", "meta", "nfa-backtrack", "perf-inline", "perf-literal", "std", "unicode"] }
 regex-syntax = { version = "0.8" }
 rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
