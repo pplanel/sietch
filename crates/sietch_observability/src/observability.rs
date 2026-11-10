@@ -1,8 +1,7 @@
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use sietch_common::{AgentId, QueryId, SessionId, Timestamp};
-use sietch_model::{CallReport, ModelId, Usage};
+use sietch_common::{AgentId, CallReport, ModelId, QueryId, SessionId, Timestamp, Usage};
 
 use crate::{Cost, Ledger, LedgerError, PriceTable};
 

@@ -1,6 +1,6 @@
 [package]
 name = "sietch_common"
-description = "Shared primitives of the sietch: query ids, timestamps and the clock"
+description = "Shared primitives of the sietch: ids, timestamps, the clock and the conversation of a session"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

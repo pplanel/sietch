@@ -11,7 +11,7 @@ mod turn;
 pub use diary::Diary;
 pub use free_agent::{AgentError, Answer, AnswerEvent, FreeAgent, Query, QueryError, ToolOutcome};
 pub use middleware::{Hook, Verdict};
-pub use session::{
-    FreeAgentSessionTools, Objective, Opener, Session, SessionError, SessionTurn, Sessions, Stage,
-};
+pub use session::{FreeAgentSessionTools, Objective, Session, SessionError, SessionTurn, Sessions};
+// Session vocabulary lives in `sietch_common`; re-exported for whoever drives sessions.
+pub use sietch_common::{Opener, Stage};
 pub use turn::{Setting, TurnTools};

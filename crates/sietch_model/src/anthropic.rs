@@ -111,7 +111,7 @@ fn message_of(message: &Message) -> Result<rig::Message, ModelError> {
         Message::User(text) => Ok(rig::Message::user(text)),
         Message::Assistant(turn) => {
             if let Some(native) = &turn.native {
-                return serde_json::from_str(&native.0)
+                return serde_json::from_str(native.as_str())
                     .map_err(|error| ModelError::Open(Box::new(error)));
             }
             let mut content = Vec::new();
@@ -201,7 +201,7 @@ fn ending(
     let mut events = VecDeque::new();
     if let Some(message) = response.message() {
         match serde_json::to_string(&message) {
-            Ok(native) => events.push_back(Ok(ModelEvent::Native(NativeTurn(native)))),
+            Ok(native) => events.push_back(Ok(ModelEvent::Native(NativeTurn::new(native)))),
             // The turn is then rebuilt from its text and calls on the next call; the report
             // still goes out, so the call is recorded.
             Err(error) => {
@@ -366,7 +366,7 @@ mod tests {
         let turn = crate::AssistantTurn {
             text: "ignored when native".into(),
             tool_calls: Vec::new(),
-            native: Some(NativeTurn(serde_json::to_string(&original).unwrap())),
+            native: Some(NativeTurn::new(serde_json::to_string(&original).unwrap())),
         };
         assert_eq!(message_of(&Message::Assistant(turn)).unwrap(), original);
     }

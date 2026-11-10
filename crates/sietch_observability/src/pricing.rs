@@ -1,7 +1,7 @@
 use std::{collections::HashMap, fmt};
 
 use serde::{Deserialize, Serialize};
-use sietch_model::{ModelId, Usage};
+use sietch_common::{ModelId, Usage};
 
 /// A token price, held exactly in micro-dollars per million tokens. Read from a decimal string of
 /// dollars, such as `"0.30"`.
