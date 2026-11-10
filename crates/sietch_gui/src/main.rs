@@ -22,6 +22,7 @@ fn main() {
 
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
+        sietch_gui::theme::scale::install_fonts(cx);
         cx.set_global(Theme::of(Scheme::default()));
         let opened = gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
             cx.new(|_| Shell::new(registry, services))

@@ -3,14 +3,23 @@
 use std::collections::HashMap;
 
 use gpui_kit::{
-    AnyView, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+    AnyView, ClickEvent, Context, FontWeight, IntoElement, ParentElement, Render, Styled, Window,
+    div, px,
 };
 
 use crate::{
     screen::{ScreenId, ScreenRegistry, Services},
-    theme::Theme,
+    theme::{
+        Scheme, Theme,
+        scale::{Type, Typeset, space},
+    },
+    ui::{BAR_HEIGHT, Button, MarkShape, SidebarItem, hairline, mark, section_header},
 };
+
+/// Below this window width the sidebar narrows, to leave the screen its room.
+const COMPACT_BELOW: f32 = 760.0;
+const SIDEBAR_WIDTH: f32 = 224.0;
+const SIDEBAR_WIDTH_COMPACT: f32 = 176.0;
 
 /// The root view of the harness.
 #[derive(Debug)]
@@ -58,44 +67,97 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let palette = Theme::palette(cx);
+        let scheme = Theme::scheme(cx);
+        let width = if window.viewport_size().width < px(COMPACT_BELOW) {
+            SIDEBAR_WIDTH_COMPACT
+        } else {
+            SIDEBAR_WIDTH
+        };
 
-        let rows = self.registry.entries().iter().map(|entry| {
+        let brand = div()
+            .h(px(BAR_HEIGHT))
+            .flex_none()
+            .px(space::S4)
+            .flex()
+            .items_center()
+            .gap(space::S3)
+            .child(mark(MarkShape::Solid, 12.0, palette.warm.rgba()))
+            .child(
+                div()
+                    .typed(Type::HeadingSm)
+                    .font_weight(FontWeight::BOLD)
+                    .child("sietch"),
+            );
+
+        let items = self.registry.entries().iter().map(|entry| {
             let id = entry.id;
-            let active = self.active == Some(id);
-            div()
-                .id(id.0)
-                .px_4()
-                .py_2()
-                .cursor_pointer()
-                .text_color(if active {
-                    palette.ink.rgba()
-                } else {
-                    palette.ink_muted.rgba()
-                })
-                .when(active, |row| row.bg(palette.surface_raised.rgba()))
-                .hover(|row| row.bg(palette.surface_raised.rgba()))
+            SidebarItem::new(id.0, entry.title)
+                .active(self.active == Some(id))
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.select(id, cx)))
-                .child(entry.title)
         });
-
-        let sidebar = div()
-            .w(px(200.0))
-            .h_full()
+        let screens = div()
+            .flex_1()
+            .min_h_0()
+            .p(space::S2)
             .flex()
             .flex_col()
-            .py_4()
+            .gap(space::S1)
+            .child(
+                div()
+                    .px(space::S3)
+                    .py(space::S2)
+                    .child(section_header(&palette, "screens")),
+            )
+            .children(items);
+
+        let themes = [(Scheme::Dark, "dark"), (Scheme::Light, "light")].map(|(option, name)| {
+            div().flex_1().child(
+                Button::new(name, name)
+                    .selected(scheme == option)
+                    .on_click(move |_, _, cx| Theme::set(option, cx)),
+            )
+        });
+        let footer = div()
+            .flex_none()
+            .p(space::S2)
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .px(space::S3)
+                    .py(space::S2)
+                    .child(section_header(&palette, "theme")),
+            )
+            .child(div().flex().children(themes));
+
+        let sidebar = div()
+            .w(px(width))
+            .h_full()
+            .flex_none()
+            .flex()
+            .flex_col()
             .bg(palette.surface.rgba())
             .border_r_1()
             .border_color(palette.line.rgba())
-            .child(div().px_4().pb_4().child("sietch"))
-            .children(rows);
+            .child(brand)
+            .child(hairline(&palette))
+            .child(screens)
+            .child(hairline(&palette))
+            .child(footer);
 
         div()
             .size_full()
             .flex()
             .bg(palette.ground.rgba())
             .text_color(palette.ink.rgba())
+            .typed(Type::BodySm)
             .child(sidebar)
-            .child(div().flex_1().children(self.active_view(window, cx)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .children(self.active_view(window, cx)),
+            )
     }
 }

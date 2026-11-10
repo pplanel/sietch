@@ -5,6 +5,8 @@
 
 use gpui_kit::{App, Global, Rgba};
 
+pub mod scale;
+
 /// Which of the two themes is painted. Dark is the brand's default; light is a full theme, not an
 /// inversion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -14,6 +16,17 @@ pub enum Scheme {
     Dark,
     /// The light theme.
     Light,
+}
+
+impl Scheme {
+    /// The other theme.
+    #[must_use]
+    pub const fn toggled(self) -> Self {
+        match self {
+            Self::Dark => Self::Light,
+            Self::Light => Self::Dark,
+        }
+    }
 }
 
 /// One colour as `0xRRGGBB`.
@@ -51,6 +64,18 @@ impl Theme {
     #[must_use]
     pub fn palette(cx: &App) -> Palette {
         cx.global::<Self>().palette
+    }
+
+    /// The theme in force.
+    #[must_use]
+    pub fn scheme(cx: &App) -> Scheme {
+        cx.global::<Self>().scheme
+    }
+
+    /// Paints every window in `scheme`.
+    pub fn set(scheme: Scheme, cx: &mut App) {
+        cx.set_global(Self::of(scheme));
+        cx.refresh_windows();
     }
 }
 
@@ -248,5 +273,20 @@ mod tests {
     #[test]
     fn dark_is_the_default() {
         assert_eq!(Scheme::default(), Scheme::Dark);
+    }
+
+    #[test]
+    fn toggling_twice_comes_back() {
+        assert_eq!(Scheme::Dark.toggled(), Scheme::Light);
+        assert_eq!(Scheme::Light.toggled(), Scheme::Dark);
+        assert_eq!(Scheme::Dark.toggled().toggled(), Scheme::Dark);
+    }
+
+    #[test]
+    fn a_theme_carries_the_palette_of_its_scheme() {
+        let light = Theme::of(Scheme::Light);
+        assert_eq!(light.scheme, Scheme::Light);
+        assert_eq!(light.palette.ground, Palette::of(Scheme::Light).ground);
+        assert_ne!(light.palette.ground, Palette::of(Scheme::Dark).ground);
     }
 }
