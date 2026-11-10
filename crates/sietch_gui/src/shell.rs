@@ -1,52 +1,101 @@
-//! The window's content. For now it paints the theme: the ground, the ink and every colour token.
+//! The window's layout: a sidebar that lists the registered screens, and the active one beside it.
 
-use gpui_kit::{Context, IntoElement, Render, Window, div, prelude::*, px};
+use std::collections::HashMap;
 
-use crate::theme::{Palette, Scheme};
+use gpui_kit::{
+    AnyView, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Render,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+};
+
+use crate::{
+    screen::{ScreenId, ScreenRegistry, Services},
+    theme::Theme,
+};
 
 /// The root view of the harness.
 #[derive(Debug)]
 pub struct Shell {
-    scheme: Scheme,
+    registry: ScreenRegistry,
+    services: Services,
+    active: Option<ScreenId>,
+    /// The views already built: a screen is built the first time it is shown, then kept.
+    views: HashMap<ScreenId, AnyView>,
 }
 
 impl Shell {
-    /// A shell painted with `scheme`.
+    /// A shell over `registry`, opening on its first screen.
     #[must_use]
-    pub const fn new(scheme: Scheme) -> Self {
-        Self { scheme }
+    pub fn new(registry: ScreenRegistry, services: Services) -> Self {
+        let active = registry.first().map(|entry| entry.id);
+        Self {
+            registry,
+            services,
+            active,
+            views: HashMap::new(),
+        }
+    }
+
+    fn select(&mut self, id: ScreenId, cx: &mut Context<'_, Self>) {
+        if self.active != Some(id) {
+            self.active = Some(id);
+            cx.notify();
+        }
+    }
+
+    /// The view of the active screen, built if it is the first time it is shown.
+    fn active_view(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> Option<AnyView> {
+        let id = self.active?;
+        if let Some(view) = self.views.get(&id) {
+            return Some(view.clone());
+        }
+        let entry = self.registry.get(id)?;
+        let view = (entry.build)(&self.services, window, cx);
+        self.views.insert(id, view.clone());
+        Some(view)
     }
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
-        let palette = Palette::of(self.scheme);
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let palette = Theme::palette(cx);
 
-        let swatches = palette.entries().into_iter().map(|(name, colour)| {
+        let rows = self.registry.entries().iter().map(|entry| {
+            let id = entry.id;
+            let active = self.active == Some(id);
             div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(
-                    div()
-                        .w(px(24.0))
-                        .h(px(24.0))
-                        .bg(colour.rgba())
-                        .border_1()
-                        .border_color(palette.line_strong.rgba()),
-                )
-                .child(name)
+                .id(id.0)
+                .px_4()
+                .py_2()
+                .cursor_pointer()
+                .text_color(if active {
+                    palette.ink.rgba()
+                } else {
+                    palette.ink_muted.rgba()
+                })
+                .when(active, |row| row.bg(palette.surface_raised.rgba()))
+                .hover(|row| row.bg(palette.surface_raised.rgba()))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| this.select(id, cx)))
+                .child(entry.title)
         });
+
+        let sidebar = div()
+            .w(px(200.0))
+            .h_full()
+            .flex()
+            .flex_col()
+            .py_4()
+            .bg(palette.surface.rgba())
+            .border_r_1()
+            .border_color(palette.line.rgba())
+            .child(div().px_4().pb_4().child("sietch"))
+            .children(rows);
 
         div()
             .size_full()
             .flex()
-            .flex_col()
-            .gap_4()
-            .p_6()
             .bg(palette.ground.rgba())
             .text_color(palette.ink.rgba())
-            .child("sietch")
-            .child(div().flex().flex_col().gap_2().children(swatches))
+            .child(sidebar)
+            .child(div().flex_1().children(self.active_view(window, cx)))
     }
 }

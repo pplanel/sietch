@@ -3,7 +3,7 @@
 //! `theme/tokens.json` is the design system's own file, copied as it is; the palettes below are
 //! its colours in Rust, and a test fails if the two drift apart.
 
-use gpui_kit::Rgba;
+use gpui_kit::{App, Global, Rgba};
 
 /// Which of the two themes is painted. Dark is the brand's default; light is a full theme, not an
 /// inversion.
@@ -27,6 +27,34 @@ impl Hex {
         gpui_kit::rgb(self.0)
     }
 }
+
+/// The palette in force, kept as a GPUI global so a screen reads it without it being passed down.
+#[derive(Debug, Clone, Copy)]
+pub struct Theme {
+    /// Which theme it is.
+    pub scheme: Scheme,
+    /// Its colours.
+    pub palette: Palette,
+}
+
+impl Theme {
+    /// The theme of `scheme`.
+    #[must_use]
+    pub const fn of(scheme: Scheme) -> Self {
+        Self {
+            scheme,
+            palette: Palette::of(scheme),
+        }
+    }
+
+    /// The palette in force.
+    #[must_use]
+    pub fn palette(cx: &App) -> Palette {
+        cx.global::<Self>().palette
+    }
+}
+
+impl Global for Theme {}
 
 /// Every colour token of one theme, named as in `tokens.json` (`-` is `_`).
 #[derive(Debug, Clone, Copy)]
