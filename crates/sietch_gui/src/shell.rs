@@ -105,6 +105,7 @@ impl Render for Shell {
                 div()
                     .flex_1()
                     .min_w_0()
+                    .h_full()
                     .children(self.active_view(window, cx)),
             )
     }
