@@ -113,8 +113,7 @@ impl Ledger for InMemoryLedger {
 
 #[cfg(test)]
 mod tests {
-    use sietch_common::{AgentId, QueryId, Timestamp};
-    use sietch_model::{ModelId, Usage};
+    use sietch_common::{AgentId, ModelId, QueryId, Timestamp, Usage};
 
     use super::*;
     use crate::Cost;

@@ -1,9 +1,9 @@
 use std::fmt;
 
 use futures::stream::BoxStream;
-use serde::{Deserialize, Serialize};
+use sietch_common::{CallReport, Message, NativeTurn, ToolCall};
 
-use crate::{Message, NativeTurn, ToolCall, ToolSpec};
+use crate::ToolSpec;
 
 /// Any error a provider reports as the cause of a failure.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -119,81 +119,6 @@ pub enum ModelEvent {
     Finished(CallReport),
 }
 
-/// What one model call consumed, and the reasoning it summarized.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CallReport {
-    /// The model that answered.
-    pub model: ModelId,
-    /// The tokens the call was billed for.
-    pub usage: Usage,
-    /// The whole summarized reasoning, empty when the model did not reason.
-    pub reasoning: String,
-}
-
-/// The tokens of one call, by how they are billed. The four counts are disjoint: their sum is
-/// every token of the call.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Usage {
-    /// Input tokens neither read from nor written to the prompt cache.
-    pub input_tokens: u64,
-    /// Output tokens, reasoning included.
-    pub output_tokens: u64,
-    /// Input tokens read from the prompt cache.
-    pub cache_read_tokens: u64,
-    /// Input tokens written to the prompt cache.
-    pub cache_write_tokens: u64,
-}
-
-/// The name a provider knows a model by, such as `claude-opus-5-5`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct ModelId(String);
-
-impl ModelId {
-    /// The model named `id`.
-    ///
-    /// # Errors
-    /// [`ModelIdError`] when `id` is empty or holds whitespace.
-    pub fn parse(id: impl Into<String>) -> Result<Self, ModelIdError> {
-        let id = id.into();
-        if id.is_empty() || id.chars().any(char::is_whitespace) {
-            return Err(ModelIdError(id));
-        }
-        Ok(Self(id))
-    }
-
-    /// The name, as the provider knows it.
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl TryFrom<String> for ModelId {
-    type Error = ModelIdError;
-
-    fn try_from(id: String) -> Result<Self, Self::Error> {
-        Self::parse(id)
-    }
-}
-
-impl From<ModelId> for String {
-    fn from(id: ModelId) -> Self {
-        id.0
-    }
-}
-
-impl fmt::Display for ModelId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-/// A model id that is empty or holds whitespace.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("invalid model id {0:?}: it must be non-empty, without whitespace")]
-pub struct ModelIdError(String);
-
 /// Why a model call failed.
 #[derive(Debug, thiserror::Error)]
 pub enum ModelError {
@@ -229,24 +154,5 @@ mod tests {
         );
         assert!(!shown.contains("private"), "{shown}");
         assert!(!shown.contains("Hi"), "{shown}");
-    }
-
-    #[test]
-    fn model_id_refuses_empty_and_whitespace() {
-        assert!(ModelId::parse("").is_err());
-        assert!(ModelId::parse("claude opus").is_err());
-        assert_eq!(
-            ModelId::parse("claude-opus-5-5").unwrap().as_str(),
-            "claude-opus-5-5"
-        );
-    }
-
-    #[test]
-    fn model_id_validates_when_deserialized() {
-        assert!(serde_json::from_str::<ModelId>("\"\"").is_err());
-        assert_eq!(
-            serde_json::from_str::<ModelId>("\"claude-opus-5-5\"").unwrap(),
-            ModelId::parse("claude-opus-5-5").unwrap()
-        );
     }
 }

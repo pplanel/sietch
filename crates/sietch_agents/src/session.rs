@@ -5,14 +5,15 @@ mod tools;
 
 use std::{
     collections::HashSet,
-    fmt,
     path::{Component, PathBuf},
     sync::{Arc, Mutex, PoisonError},
 };
 
 use futures::{StreamExt as _, stream, stream::BoxStream};
 use serde::{Deserialize, Serialize};
-use sietch_common::{AgentId, Clock, NotASessionId, SessionId, Timestamp, error_chain};
+use sietch_common::{
+    AgentId, Clock, NotASessionId, Opener, SessionId, Stage, Timestamp, error_chain,
+};
 use sietch_model::{Message, ToolResult};
 use sietch_observability::Cost;
 use sietch_state::{Expected, Key, KeyError, State, StateError};
@@ -61,38 +62,6 @@ impl Objective {
     pub fn text(&self) -> &str {
         &self.0
     }
-}
-
-/// Who opened a session, and so who confirms its end.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Opener {
-    /// Pedro, over the API.
-    Pedro,
-    /// The free agent of the session's own agent.
-    FreeAgent,
-}
-
-impl fmt::Display for Opener {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Pedro => "Pedro",
-            Self::FreeAgent => "the agent's free agent",
-        })
-    }
-}
-
-/// Where a session stands.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "stage", rename_all = "snake_case")]
-pub enum Stage {
-    /// The agent works toward the objective.
-    Working,
-    /// The agent says the objective is accomplished; the session waits for whoever opened it.
-    EndProposed {
-        /// What the agent says was done.
-        summary: String,
-    },
 }
 
 /// An open session, as kept in the runtime state.
