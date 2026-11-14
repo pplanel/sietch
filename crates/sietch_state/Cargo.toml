@@ -16,6 +16,13 @@ thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt", "sync"] }
 my-workspace-hack.workspace = true
 
+# Where the state can be kept is opt-in, so a crate that only reads its types does not build a
+# storage backend.
+[features]
+default = []
+# `DuckDbDurable`: the state kept in a `DuckDB` file.
+duckdb = ["sietch_storage/duckdb"]
+
 [dev-dependencies]
 anyhow = { workspace = true }
 tempfile = { workspace = true }

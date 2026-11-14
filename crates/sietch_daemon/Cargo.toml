@@ -24,8 +24,8 @@ sietch_identity = { workspace = true }
 sietch_model = { workspace = true }
 sietch_observability = { workspace = true }
 sietch_secrets = { workspace = true }
-sietch_state = { workspace = true }
-sietch_storage = { workspace = true }
+sietch_state = { workspace = true, features = ["duckdb"] }
+sietch_storage = { workspace = true, features = ["duckdb", "nats", "valkey"] }
 sietch_tools = { workspace = true }
 sietch_transport = { workspace = true }
 thiserror = { workspace = true }

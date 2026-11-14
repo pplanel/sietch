@@ -9,7 +9,9 @@ use std::{
 };
 
 use futures::future::{self, BoxFuture, FutureExt as _};
-use sietch_storage::{DuckDbConnection, SqlValue, StorageError};
+use sietch_storage::StorageError;
+#[cfg(feature = "duckdb")]
+use sietch_storage::{DuckDbConnection, SqlValue};
 
 use crate::{Key, Version};
 
@@ -117,11 +119,13 @@ impl Durable for InMemoryDurable {
 }
 
 /// The state kept in a `DuckDB` table, `runtime_state(key, version, value)`.
+#[cfg(feature = "duckdb")]
 #[derive(Debug)]
 pub struct DuckDbDurable {
     db: DuckDbConnection,
 }
 
+#[cfg(feature = "duckdb")]
 impl DuckDbDurable {
     /// The state kept through `db`, creating its table if needed.
     ///
@@ -145,10 +149,12 @@ impl DuckDbDurable {
 }
 
 /// A row that does not read back as a kept value or a version: the tables were changed by hand.
+#[cfg(feature = "duckdb")]
 #[derive(Debug, thiserror::Error)]
 #[error("a runtime_state row does not read back as a kept value or a version")]
 struct BadRow;
 
+#[cfg(feature = "duckdb")]
 impl Durable for DuckDbDurable {
     fn load(&self) -> BoxFuture<'_, Result<Loaded, DurableError>> {
         async move {

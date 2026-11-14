@@ -8,13 +8,36 @@ license.workspace = true
 publish = false
 
 [dependencies]
-async-nats = { workspace = true }
-futures = { workspace = true }
-redis = { workspace = true }
+async-nats = { workspace = true, optional = true }
+futures = { workspace = true, optional = true }
+redis = { workspace = true, optional = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["rt"] }
+tokio = { workspace = true, features = ["rt"], optional = true }
 my-workspace-hack.workspace = true
-duckdb = { workspace = true, default-features = false }
+duckdb = { workspace = true, default-features = false, optional = true }
+
+# Each backend is opt-in, so a crate that only needs the `StorageBackend` trait (the runtime state's
+# types, a client of the daemon) does not build the clients.
+[features]
+default = []
+# The `DuckDB` backend: SQL on a local file.
+duckdb = ["dep:duckdb", "dep:tokio"]
+# The NATS backend: JetStream KV and streams.
+nats = ["dep:async-nats", "dep:futures"]
+# The Valkey backend: key-value over the Redis protocol.
+valkey = ["dep:redis"]
+
+[[test]]
+name = "duckdb"
+required-features = ["duckdb"]
+
+[[test]]
+name = "nats"
+required-features = ["nats"]
+
+[[test]]
+name = "valkey"
+required-features = ["valkey"]
 
 [dev-dependencies]
 anyhow = { workspace = true }
