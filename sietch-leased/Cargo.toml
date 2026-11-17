@@ -1,0 +1,19 @@
+[package]
+name = "sietch-leased"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+sietch_storage.workspace = true
+anyhow.workspace = true
+async-nats.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["full"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+my-workspace-hack.workspace = true
+
+[lints]
+workspace = true
