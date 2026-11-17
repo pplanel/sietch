@@ -47,4 +47,13 @@ mod tests {
         assert_eq!(SessionId::parse(&id.to_string()), Ok(id));
         assert!(SessionId::parse("liet").is_err());
     }
+
+    #[test]
+    fn an_id_serializes_transparently_as_its_text() {
+        let id = SessionId::random();
+        let json = serde_json::to_string(&id).expect("serialize");
+        assert_eq!(json, format!("\"{id}\""));
+        let back: SessionId = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back, id);
+    }
 }
