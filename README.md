@@ -48,6 +48,3 @@ just --list       # everything else
 tested and committed is in [`CONVENTIONS.md`](CONVENTIONS.md). Commits follow Conventional Commits,
 enforced by cocogitto.
 
-## License
-
-Closed.
